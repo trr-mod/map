@@ -16,6 +16,8 @@ La stessa DLL funziona con tutti e tre i giochi.
 
 ## Installare
 
+Scarica lo zip dell'ultima versione dalle [Release](../../releases/latest) ed estrailo in una cartella qualsiasi, non in quella del gioco.
+
 Serve prima **TR Mod Loader 0.9.0 o successivo** (repository `tr-mod-loader`; per i primi due giochi basta la 0.7.0).
 Poi, a gioco chiuso:
 
@@ -72,6 +74,16 @@ trova. Se un giorno servisse una versione dedicata a uno solo, il suo posto c'è
 `sdk\` è una copia di quella del loader, così la mod si compila da sola. Per aggiornarla, con le due repository affiancate:
 `.\tools\update-sdk.ps1`. Una mod compilata con un SDK più nuovo del loader installato non parte, e il menu lo dice.
 
+## Pubblicare una versione
+
+1. Cambia la versione in `src\map.cpp` (`TRML_MOD`), in `src\map.rc` (due volte) e in questo README ("Versione ..."): se non coincidono, `build.ps1` si ferma e lo dice.
+2. Prova con `.\build.ps1 -Test` e nel gioco: su GitHub il gioco non c'è, e le prove che ne hanno bisogno vengono saltate.
+3. Fai il commit e il push su `main`.
+
+GitHub compila, esegue le altre prove e pubblica la versione tra le [Release](../../releases), con il tag `v<versione>`, lo zip di
+`dist` e l'elenco dei commit dalla versione precedente. Un push che non cambia la versione non pubblica nulla. Il lavoro è in
+[release.yml](.github/workflows/release.yml); lo stesso zip si fa qui con `.\tools\package.ps1`, che lo mette in `build\`.
+
 ## Cartelle
 
 | | |
@@ -80,7 +92,13 @@ trova. Se un giorno servisse una versione dedicata a uno solo, il suo posto c'è
 | `lang` | le traduzioni |
 | `sdk` | l'interfaccia con il loader |
 | `tests` | le prove |
-| `tools` | il compilatore, il controllo delle traduzioni, `update-sdk.ps1` |
+| `tools` | il compilatore, il controllo delle traduzioni, la versione e lo zip, `update-sdk.ps1` |
+
+## Crediti
+
+L'ispirazione viene da [Tomb Raider Remastered Remastered](https://github.com/linerec/tr1-remastered-remastered) di
+[linerec](https://github.com/linerec): da lì arrivano la mappa e la minimappa, che qui sono diventate una mod a sé, e gli indirizzi di Tomb Raider I.
+Grazie per averlo pubblicato come progetto open source.
 
 ## Licenza
 

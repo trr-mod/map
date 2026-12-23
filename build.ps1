@@ -17,6 +17,7 @@ $env:PATH = "$bin;$env:PATH"
 # The texts first: a wrong one is found before anything is built.
 & "$PSScriptRoot\tools\check-lang.ps1" lang (Get-ChildItem src\* -Include *.cpp, *.h, *.rc)
 if ($LASTEXITCODE) { exit 1 }
+& "$PSScriptRoot\tools\version.ps1" | Out-Null   # (it stops if the version is not the same everywhere)
 $goal = if ($Test) { 'tests' } else { 'all' }
 & mingw32-make --no-print-directory -O "-j$env:NUMBER_OF_PROCESSORS" $goal
 if ($LASTEXITCODE) { Write-Host 'BUILD FAILED' -ForegroundColor Red; exit 1 }
