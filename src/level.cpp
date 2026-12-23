@@ -1,0 +1,246 @@
+// Follows Tomb Raider Remastered Remastered (src/map.cpp; linerec, MIT).
+//
+// Everything is worked out on a copy of the level that only the game's thread touches; what the drawing thread sees is a
+// finished copy of that, swapped in. So neither ever waits for the other, whatever goes wrong in one of them.
+#include "level.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <vector>
+
+#include "../sdk/trml.hpp"
+
+namespace level {
+
+namespace {
+
+constexpr int kFreshTicks = 30;          // a level seen first with less on its clock has just started from its beginning
+constexpr int kSaveTicks = 300;
+constexpr int kRefreshTicks = 60;
+constexpr int kMarksTicks = 10;
+
+std::wstring g_folder;
+std::atomic<bool> g_save_asked{false};
+
+SRWLOCK g_lock = SRWLOCK_INIT;           // only around taking and swapping g_now
+Now g_now;
+
+// The game's thread:
+trmap::Level g_level;                    // no rooms: this one could not be read
+const uint8_t* g_rooms = nullptr;
+int g_room_count = -1, g_number = -999, g_flip = -1, g_timer = -1;
+Pose g_at;                               // where she was when she last looked round
+int g_at_room = -1;
+bool g_look = true, g_dirty = false;
+int g_save_ticks = 0, g_refresh_ticks = 0, g_marks_ticks = 0;
+ULONGLONG g_since = 0;                   // in this level since: no pings in its first moments
+
+template <class T> T rd(const uint8_t* p, size_t off) { return *reinterpret_cast<const T*>(p + off); }
+template <class T> T game(uint32_t rva) { return rd<T>(trml::game_base(), rva); }
+
+void publish(const Pose& pose, bool changed) {
+    std::shared_ptr<const trmap::Level> next, old;
+    if (changed && !g_level.rooms.empty()) next = std::make_shared<const trmap::Level>(g_level);
+    AcquireSRWLockExclusive(&g_lock);
+    g_now.pose = pose;
+    if (changed) {
+        old = std::move(g_now.level);    // (freed after the lock)
+        g_now.level = std::move(next);
+        ++g_now.version;
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+// ---- the file ----
+
+std::wstring file_path(const trmap::Level& l) {
+    wchar_t b[64];
+    swprintf(b, 64, L"\\L%02d_%08X.map", l.number, l.hash);
+    return g_folder + b;
+}
+
+void save() {
+    g_dirty = false;
+    g_save_ticks = 0;
+    if (g_level.rooms.empty()) return;
+    static bool told = false;
+    const std::vector<uint8_t> data = trmap::save_seen(g_level);
+    const std::wstring path = file_path(g_level), tmp = path + L".tmp";
+    CreateDirectoryW(g_folder.c_str(), nullptr);
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD wrote = 0;
+    bool ok = f != INVALID_HANDLE_VALUE;
+    if (ok) {
+        ok = WriteFile(f, data.data(), static_cast<DWORD>(data.size()), &wrote, nullptr) && wrote == data.size();
+        CloseHandle(f);
+        ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    if (!ok && !told) trml::log("%ls cannot be written (%lu): what she has seen is not kept", path.c_str(), GetLastError());
+    told |= !ok;
+}
+
+bool load(trmap::Level& l) {
+    const std::wstring path = file_path(l);
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size = {};
+    std::vector<uint8_t> data;
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart < (16 << 20)) {
+        data.resize(static_cast<size_t>(size.QuadPart));
+        DWORD got = 0;
+        if (!ReadFile(f, data.data(), static_cast<DWORD>(data.size()), &got, nullptr) || got != data.size()) data.clear();
+    }
+    CloseHandle(f);
+    const bool ok = !data.empty() && trmap::load_seen(l, data.data(), data.size());
+    if (!ok) trml::log("%ls does not fit this level: it starts empty", path.c_str());
+    return ok;
+}
+
+// ---- the markers ----
+
+// The state an object's items start in: that of its first animation. -1 unknown.
+int16_t start_state(int object) {
+    const auto* anims = game<const uint8_t*>(tomb::now->anims);
+    if (!anims || object < 0 || object >= tomb::now->object_count) return -1;
+    const uint8_t* o = trml::game_base() + tomb::now->objects + static_cast<size_t>(object) * tomb::OBJECT_STRIDE;
+    const auto a = rd<int16_t>(o, tomb::OBJECT_ANIM_INDEX);
+    return a < 0 ? int16_t(-1) : rd<int16_t>(anims + static_cast<size_t>(a) * tomb::ANIM_STRIDE, tomb::ANIM_STATE);
+}
+
+// How each of them stands now. True when something that is drawn has changed.
+bool update_marks(trmap::Level& l) {
+    const auto* items = game<const uint8_t*>(tomb::now->items);
+    if (!items) return false;
+    bool changed = false;
+    for (trmap::Mark& m : l.marks) {
+        const uint8_t* it = items + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE;
+        const auto object = rd<int16_t>(it, tomb::ITEM_OBJECT), state = rd<int16_t>(it, tomb::ITEM_STATE);
+        const int status = rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK;
+        const bool hidden = status == tomb::ITEM_STATUS_MASK || trmap::mark_kind(object, nullptr) != m.kind;
+        bool done = m.done, have = m.have, used = m.used;
+        switch (m.kind) {
+            case trmap::kMarkKeyhole:
+                done = status != 0 || used;      // (a used keyhole becomes active, never before)
+                have = !done && carried(tomb::now->key1 + m.sub) > 0;
+                if (object == tomb::now->gong && m.have && !have) used = done = true;
+                break;
+            case trmap::kMarkPuzzle:
+                done = (object >= tomb::now->puzzle_done1 && object < tomb::now->puzzle_done1 + 4) || status != 0;
+                have = !done && carried(tomb::now->puzzle1 + m.sub) > 0;
+                break;
+            case trmap::kMarkLever:
+                if (m.start_state < 0) m.start_state = start_state(m.object);
+                done = m.start_state >= 0 && state != m.start_state;
+                used = used || done;
+                break;
+            default: done = state == tomb::DOOR_STATE_OPEN; break;
+        }
+        if (done == m.done && have == m.have && used == m.used && hidden == m.hidden) continue;
+        g_dirty |= used != m.used;       // (kept in the file)
+        m.done = done;
+        m.have = have;
+        m.used = used;
+        m.hidden = hidden;
+        changed = true;
+    }
+    return changed;
+}
+
+}  // namespace
+
+int (*carried)(int) = [](int object) {
+    return reinterpret_cast<int (*)(int)>(trml::game_base() + tomb::now->inv_request)(object);
+};
+
+void init(const std::wstring& folder) { g_folder = folder; }
+void save_soon() { g_save_asked = true; }
+
+Now now() {
+    AcquireSRWLockShared(&g_lock);
+    Now n = g_now;
+    ReleaseSRWLockShared(&g_lock);
+    return n;
+}
+
+void tick(int radius) {
+    const auto* lara = game<const uint8_t*>(tomb::now->lara_item);
+    if (!lara || !trml::in_level()) return;       // (not in the demos on the title screen)
+    const auto* rooms = game<const uint8_t*>(tomb::now->rooms);
+    const auto* floor_data = game<const uint16_t*>(tomb::now->floor_data);
+    const int count = game<int16_t>(tomb::now->room_count), number = game<int32_t>(tomb::now->level_number);
+    const int timer = game<int32_t>(tomb::now->level_timer), flip = game<int32_t>(tomb::now->flip_status);
+    bool changed = false;
+
+    if (rooms != g_rooms || count != g_room_count || number != g_number) {
+        if (g_dirty) save();
+        g_rooms = rooms;
+        g_room_count = count;
+        g_number = number;
+        trmap::Level l;
+        l.number = number;
+        if (trmap::read_rooms(rooms, count, floor_data, &l)) {
+            l.hash = trmap::level_hash(l);
+            trmap::read_marks(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
+            const bool fresh = timer < kFreshTicks, loaded = !fresh && load(l);
+            if (loaded) trmap::find_marks(l, 0);
+            trml::log("level %d: %d rooms, %zu markers; %s, %d sectors seen", number, count, l.marks.size(),
+                      fresh ? "from its beginning" : loaded ? "from its file" : "no file yet", trmap::count_seen(l));
+            g_level = std::move(l);
+            update_marks(g_level);
+            if (fresh) save();           // (an older game's file must not come back with a save of this one)
+        } else {
+            trml::log("level %d: its %d rooms cannot be read: no map here", number, count);
+            g_level = {};
+        }
+        g_since = GetTickCount64();
+        g_look = changed = true;
+        g_refresh_ticks = g_marks_ticks = 0;
+    } else if (timer < g_timer && timer < kFreshTicks) {
+        trmap::clear_seen(g_level);
+        trml::log("level %d: started again, its map is empty", number);
+        save();
+        g_look = changed = true;
+    } else if (flip != g_flip || ++g_refresh_ticks >= kRefreshTicks) {
+        // Doors open and shut (a shut one's sectors are walls), blocks get pushed, a flip map changes whole rooms.
+        g_refresh_ticks = 0;
+        const uint32_t before = trmap::geometry_sig(g_level);
+        if (!g_level.rooms.empty() && trmap::read_rooms(rooms, count, floor_data, &g_level) &&
+            (flip != g_flip || before != trmap::geometry_sig(g_level)))
+            g_look = changed = true;
+    }
+    g_timer = timer;
+    g_flip = flip;
+
+    Pose p;
+    p.x = rd<int32_t>(lara, tomb::ITEM_POS_X);
+    p.y = rd<int32_t>(lara, tomb::ITEM_POS_Y);
+    p.z = rd<int32_t>(lara, tomb::ITEM_POS_Z);
+    p.yaw = static_cast<uint16_t>(rd<int16_t>(lara, tomb::ITEM_ROT_Y));
+    const double dx = double(game<int32_t>(tomb::now->camera_target)) - game<int32_t>(tomb::now->camera_pos);
+    const double dz = double(game<int32_t>(tomb::now->camera_target + 8)) - game<int32_t>(tomb::now->camera_pos + 8);
+    p.camera = dx != 0 || dz != 0 ? std::atan2(dx, dz) : p.yaw * (6.283185307179586 / 65536);
+
+    const int room = rd<int16_t>(lara, tomb::ITEM_ROOM);
+    if (g_look || room != g_at_room || std::abs(p.x - g_at.x) + std::abs(p.y - g_at.y) + std::abs(p.z - g_at.z) >= 128) {
+        g_look = false;
+        g_at = p;
+        g_at_room = room;
+        if (!g_level.rooms.empty() && trmap::reveal(g_level, p.x, p.y, p.z, room, radius)) {
+            const ULONGLONG ms = GetTickCount64();
+            trmap::find_marks(g_level, ms - g_since > 2000 ? static_cast<uint32_t>(ms) | 1u : 0u);
+            g_dirty = changed = true;
+        }
+    }
+    if (++g_marks_ticks >= kMarksTicks) {
+        g_marks_ticks = 0;
+        changed |= update_marks(g_level);
+    }
+    publish(p, changed);
+    const bool asked = g_save_asked.exchange(false);
+    if (g_dirty && (asked || ++g_save_ticks >= kSaveTicks)) save();
+}
+
+}  // namespace level

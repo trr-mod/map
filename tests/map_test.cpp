@@ -1,0 +1,806 @@
+// The map mod, for each game: map_test <the game: 1, 2, 3>. With nothing more: map_core.cpp on hand-made rooms, then the whole
+// mod, through the two functions the loader calls, with a game's memory and a loader of our own.
+//   <level file> <number>: the mod in that level, with pictures.   texts <the game's folder TEXT>: the levels' names.
+//   floors <the game's DLL> <level files>: where things are, asked to the mod and to the game's own functions.
+// The hand-made rooms and their checks are from Tomb Raider Remastered Remastered (test/map_test.cpp; linerec, MIT).
+// The level, in sectors (1024 units):
+//   room 0: 7 x 7 at (0, 0), walls round the edge; floor 0. Two raised blocks (4 clicks up, above her eyes) at (1, 2)
+//           and (2, 2); a solid wall across x = 4 from z = 1 to 5; a sloped sector at (5, 5); an opening in the east
+//           wall at (6, 3) into room 1 (floor data: a flat tilt entry, then the door, as GetFloor reads it).
+//   room 1: 5 x 7 at (5, 0) (its west wall column is room 0's last floor column, as in the game's levels); an opening
+//           at (0, 3) back into room 0; a hole in the floor at (2, 3) into room 2. Water. Flip-map twin: room 3.
+//   room 2: 5 x 7 at (5, 0), 8 clicks lower, under room 1; the ceiling at (2, 3) opens into room 1.
+//   room 3: room 1's flip-map twin (the unused half).
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+#include <objidl.h>
+namespace Gdiplus {
+using std::max;
+using std::min;
+}
+#include <gdiplus.h>
+
+#include "../src/level.h"
+#include "../src/names.h"
+#include "../src/text.h"
+#include "../sdk/trml.h"
+#include "check.h"
+#include "levels.h"
+
+static void check(bool ok, const char* what) {
+    ++g_checks;
+    if (ok) return;
+    ++g_failed;
+    printf("FAILED: %s\n", what);
+}
+
+// ---- the fake level in the game's own layout ----
+static uint8_t g_rooms[4 * tomb::ROOM_SIZE];
+static std::vector<uint8_t> g_sec[4];
+static uint16_t g_fd[64];
+static const int kNx[4] = {7, 5, 5, 5}, kNz[4] = {7, 7, 7, 7}, kX[4] = {0, 5, 5, 5};
+
+static uint8_t* sector(int r, int xi, int zi) { return g_sec[r].data() + static_cast<size_t>(zi + xi * kNz[r]) * tomb::SECTOR_STRIDE; }
+static void set_sector(int r, int xi, int zi, int8_t floor, int8_t ceil, uint8_t pit = 255, uint8_t sky = 255, uint16_t fd = 0) {
+    uint8_t* s = sector(r, xi, zi);
+    put<uint16_t>(s, tomb::SECTOR_FD_INDEX, fd);
+    put<uint8_t>(s, tomb::SECTOR_PIT, pit);
+    put<int8_t>(s, tomb::SECTOR_FLOOR, floor);
+    put<uint8_t>(s, tomb::SECTOR_SKY, sky);
+    put<int8_t>(s, tomb::SECTOR_CEILING, ceil);
+}
+static void build_level() {
+    memset(g_rooms, 0, sizeof g_rooms);
+    // floor data: [1] flat tilt (not last), [3] door to room 1 (last); [5] door to room 0; [7] tilt x = 2 (last)
+    const uint16_t fd[16] = {0, 0x0002, 0x0000, 0x8001, 1, 0x8001, 0, 0x8002, 0x0002, 0, 0, 0, 0, 0, 0, 0};
+    memcpy(g_fd, fd, sizeof g_fd);
+    for (int r = 0; r < 4; ++r) {
+        uint8_t* R = g_rooms + r * tomb::ROOM_SIZE;
+        g_sec[r].assign(static_cast<size_t>(kNx[r]) * kNz[r] * tomb::SECTOR_STRIDE, 0);
+        put<uint8_t*>(R, tomb::ROOM_SECTORS, g_sec[r].data());
+        put<int32_t>(R, tomb::ROOM_X, kX[r] * 1024);
+        put<int32_t>(R, tomb::ROOM_Z, 0);
+        put<int16_t>(R, tomb::ROOM_NZ, static_cast<int16_t>(kNz[r]));
+        put<int16_t>(R, tomb::ROOM_NX, static_cast<int16_t>(kNx[r]));
+        put<int16_t>(R, tomb::ROOM_FLIPPED, -1);
+        put<uint16_t>(R, tomb::ROOM_FLAGS, (r == 1 || r == 3) ? 1 : 0);
+        const int8_t fl = r == 2 ? 8 : 0;
+        for (int xi = 0; xi < kNx[r]; ++xi)
+            for (int zi = 0; zi < kNz[r]; ++zi) {
+                const bool edge = xi == 0 || zi == 0 || xi == kNx[r] - 1 || zi == kNz[r] - 1;
+                set_sector(r, xi, zi, edge ? trmap::kWall : fl, edge ? trmap::kWall : static_cast<int8_t>(fl - 16));
+            }
+    }
+    put<int16_t>(g_rooms + 1 * tomb::ROOM_SIZE, tomb::ROOM_FLIPPED, 3);
+    set_sector(0, 1, 2, -4, -16);
+    set_sector(0, 2, 2, -4, -16);
+    for (int zi = 1; zi <= 5; ++zi) set_sector(0, 4, zi, trmap::kWall, trmap::kWall);
+    set_sector(0, 5, 5, 0, -16, 255, 255, 7);
+    set_sector(0, 6, 3, trmap::kWall, trmap::kWall, 255, 255, 1);
+    set_sector(1, 0, 3, trmap::kWall, trmap::kWall, 255, 255, 5);
+    set_sector(1, 2, 3, 0, -16, 2, 255);
+    set_sector(2, 2, 3, 8, 0, 255, 1);
+}
+// World centre of sector (xi, zi) of room r.
+static int wx(int r, int xi) { return kX[r] * 1024 + xi * 1024 + 512; }
+static int wz(int zi) { return zi * 1024 + 512; }
+static bool seen(const trmap::Level& L, int r, int xi, int zi) { return L.rooms[r].seen[zi + xi * kNz[r]] != 0; }
+
+static void core_tests() {
+    printf("1. Reading the rooms\n");
+    build_level();
+    trmap::Level L;
+    L.number = 1;
+    check(trmap::read_rooms(g_rooms, 4, g_fd, &L), "four rooms read");
+    check(L.rooms.size() == 4 && L.rooms[0].nx == 7 && L.rooms[0].nz == 7 && L.rooms[1].x == 5120, "sizes and positions");
+    check(L.rooms[3].twin && !L.rooms[1].twin && !L.rooms[0].twin, "room 3 is the flip-map twin");
+    check(L.rooms[0].door[3 + 6 * 7] == 1, "the opening behind a tilt entry (GetFloor's order) leads to room 1");
+    check(L.rooms[1].door[3 + 0 * 7] == 0, "and room 1's leads back");
+    check(L.rooms[0].tilt_x[5 + 5 * 7] == 2 && L.rooms[0].tilt_z[5 + 5 * 7] == 0, "the slope");
+    check(L.rooms[1].water && !L.rooms[0].water, "room 1 is water");
+    check(L.rooms[1].pit[3 + 2 * 7] == 2 && L.rooms[2].sky[3 + 2 * 7] == 1, "the hole and the ceiling opening");
+    check(trmap::count_seen(L) == 0, "nothing explored yet");
+    trmap::Level bad = L;
+    put<int16_t>(g_rooms, tomb::ROOM_NX, 0);
+    check(!trmap::read_rooms(g_rooms, 4, g_fd, &bad) && bad.rooms.size() == 4, "a room of no size: refused, the old data kept");
+    put<int16_t>(g_rooms, tomb::ROOM_NX, 7);
+    check(trmap::floor_y(L.rooms[0], 5 + 5 * 7, 1023, 512) == 0 && trmap::floor_y(L.rooms[0], 5 + 5 * 7, 0, 512) == 511,
+          "the slope's height as GetHeight works it out");
+
+    {   // Tomb Raider III: the hole between rooms 1 and 2 is only half a sector; the other half is a floor of its own
+        const tomb::Game* const was = tomb::now;
+        tomb::now = &tomb::TR3;
+        // [9] floor 11: halves along x + z = 1024, the second 2 clicks higher and solid, its corner 3 raised by 2; [11] ceiling 15
+        g_fd[9] = 0x800B | 0x1E << 5;
+        g_fd[10] = 2 << 12;
+        g_fd[11] = 0x800F;
+        put<uint16_t>(sector(1, 2, 3), tomb::SECTOR_FD_INDEX, 9);
+        put<uint16_t>(sector(2, 2, 3), tomb::SECTOR_FD_INDEX, 11);
+        trmap::Level T;
+        check(trmap::read_rooms(g_rooms, 4, g_fd, &T), "rooms with triangles read");
+        const int k = 3 + 2 * 7;
+        check(trmap::floor_y(T.rooms[1], k, 100, 100) == 0 && trmap::floor_y(T.rooms[1], k, 1023, 1023) == -512 &&
+              trmap::floor_y(T.rooms[1], k, 600, 600) == -512 + 2 * 211, "each half has its own height and slope");
+        const auto where = [&](int room, int y, int f) {
+            int r = room, at = 0;
+            return trmap::locate(T, kX[1] * 1024 + 2048 + f, y, 3072 + f, &r, &at) && at == k ? r : -1;
+        };
+        check(where(1, 600, 100) == 2 && where(1, 600, 900) == 1, "down through the open half only");
+        check(where(2, -600, 100) == 1 && where(2, -600, 900) == 2, "and up");
+        check(where(1, -600, 100) == 1 && where(2, 1000, 900) == 2, "and nowhere without need");
+        tomb::now = was;
+        build_level();
+    }
+
+    printf("2. The level's number does not change with a flip map\n");
+    L.hash = trmap::level_hash(L);
+    {
+        trmap::Level F = L;
+        std::swap(F.rooms[1], F.rooms[3]);
+        F.rooms[1].x += 0;  // the halves are only swapped
+        check(trmap::level_hash(F) == L.hash, "rooms 1 and 3 swapped: same hash");
+        F.rooms[2].x += 1024;
+        check(trmap::level_hash(F) != L.hash, "a room moved: another hash");
+    }
+
+    printf("3. Finding the sector at a point (GetFloor)\n");
+    int r = 0, k = 0;
+    check(trmap::locate(L, wx(0, 1), -256, wz(3), &r, &k) && r == 0 && k == 3 + 1 * 7, "inside room 0");
+    r = 0;
+    check(trmap::locate(L, wx(0, 6), -256, wz(3), &r, &k) && r == 1 && k == 3 + 1 * 7, "through the opening into room 1");
+    r = 1;
+    check(trmap::locate(L, wx(1, 2), -256, wz(3), &r, &k) && r == 1 && k == 3 + 2 * 7, "above the hole: still room 1");
+    r = 1;
+    check(trmap::locate(L, wx(1, 2), 1024, wz(3), &r, &k) && r == 2, "below the hole's level: down into room 2");
+    r = 2;
+    check(trmap::locate(L, wx(2, 2), -256, wz(3), &r, &k) && r == 1, "above room 2's ceiling opening: up into room 1");
+
+    printf("4. What she sees\n");
+    int added = trmap::reveal(L, wx(0, 1), 0, wz(1), 0, 3072);
+    check(added > 0 && seen(L, 0, 1, 1), "her own sector");
+    check(seen(L, 0, 3, 1) && seen(L, 0, 2, 1), "the floor beside her");
+    check(seen(L, 0, 1, 2) && seen(L, 0, 2, 2), "the raised blocks (their edges)");
+    check(!seen(L, 0, 1, 4) && !seen(L, 0, 2, 4), "not what lies behind them (above her eyes)");
+    check(!seen(L, 0, 5, 1) && !seen(L, 0, 5, 3), "not behind the wall");
+    check(trmap::reveal(L, wx(0, 1), 0, wz(1), 0, 3072) == 0, "looking again from the same spot adds nothing");
+    added = trmap::reveal(L, wx(0, 5), 0, wz(3), 0, 3072);
+    check(added > 0 && seen(L, 0, 5, 3), "from the east side of the wall: there");
+    check(seen(L, 1, 1, 3) && seen(L, 1, 2, 3), "through the opening into room 1, and the hole in its floor");
+    check(trmap::count_seen(L) > 0 && !seen(L, 2, 2, 3) && !seen(L, 2, 1, 3), "but nothing of room 2 below");
+    added = trmap::reveal(L, wx(2, 2), 2048, wz(3), 2, 2048);
+    check(added > 0 && seen(L, 2, 2, 3) && seen(L, 2, 1, 3), "down in room 2: room 2");
+    check(!L.rooms[3].seen[3 + 1 * 7], "the twin is never marked");
+    {
+        trmap::Level T = L;
+        trmap::clear_seen(T);
+        // A one-click-high water tunnel: her feet (mid-water) are far below where her eyes would be standing.
+        for (int xi = 1; xi <= 3; ++xi) T.rooms[2].ceil[2 + xi * 7] = 7;
+        trmap::reveal(T, wx(2, 1), 2048 - 64, wz(2), 2, 2048);
+        check(T.rooms[2].seen[2 + 3 * 7] != 0, "a low tunnel: she still sees along it");
+    }
+
+    printf("5. The file\n");
+    const int count = trmap::count_seen(L);
+    std::vector<uint8_t> file = trmap::save_seen(L);
+    trmap::Level M = L;
+    trmap::clear_seen(M);
+    check(trmap::load_seen(M, file.data(), file.size()) && trmap::count_seen(M) == count, "saved and read back");
+    bool same = true;
+    for (size_t i = 0; i < L.rooms.size(); ++i) same = same && L.rooms[i].seen == M.rooms[i].seen;
+    check(same, "every bit the same");
+    trmap::Level O = L;
+    O.hash ^= 1;
+    check(!trmap::load_seen(O, file.data(), file.size()), "another level's file: refused");
+    check(!trmap::load_seen(M, file.data(), file.size() - 1), "a cut-off file: refused");
+    trmap::Level G = L;
+    trmap::clear_seen(G);
+    G.rooms[2].nz = 6;
+    G.rooms[2].seen.assign(30, 0);
+    int in_room2 = 0;
+    for (uint8_t s : L.rooms[2].seen) in_room2 += s;
+    check(in_room2 > 0 && trmap::load_seen(G, file.data(), file.size()) && trmap::count_seen(G) == count - in_room2 &&
+          G.rooms[0].seen == L.rooms[0].seen, "a room of another size is skipped, the rest read");
+
+    printf("6. Drawing\n");
+    {
+        const int W = 400, H = 400;
+        std::vector<uint32_t> pix(W * H, 0);
+        trmap::View v;
+        v.w = W;
+        v.h = H;
+        v.ppu = 40.0 / 1024.0;   // 40 pixels a sector
+        v.cx = 4.0 * 1024;
+        v.cz = 3.5 * 1024;
+        v.lara = true;
+        v.lara_x = wx(0, 5);
+        v.lara_z = wz(3);
+        v.lara_y = 0;
+        v.lara_yaw = 0x4000;   // facing east
+        trmap::paint(L, v, pix.data());
+        auto at = [&](int x, int z) {   // the pixel at world (x, z)
+            const int px = static_cast<int>((x - v.cx) * v.ppu + W / 2), py = static_cast<int>(H / 2 - (z - v.cz) * v.ppu);
+            return pix[static_cast<size_t>(py) * W + px];
+        };
+        auto R = [](uint32_t c) { return static_cast<int>((c >> 16) & 0xFF); };
+        auto B = [](uint32_t c) { return static_cast<int>(c & 0xFF); };
+        auto A = [](uint32_t c) { return static_cast<int>(c >> 24); };
+        const uint32_t bg = pix[0];
+        check(A(bg) > 200 && R(bg) < 20, "a dark background");
+        check(at(wx(0, 1), wz(4)) == bg, "an unexplored sector: background");
+        const uint32_t floor = at(wx(0, 3) + 100, wz(1) + 100);
+        check(A(floor) > 240 && R(floor) > B(floor) + 30, "an explored floor: sand");
+        const uint32_t water = at(wx(1, 1) + 100, wz(3) - 300);
+        check(A(water) > 200 && B(water) > R(water), "an explored floor in water: blue");
+        const uint32_t block = at(wx(0, 1) + 100, wz(2) + 100), low = at(wx(0, 1) + 100, wz(1) + 100);
+        check(R(block) > R(low), "a floor above her: lighter");
+        const uint32_t wall = at(0 * 1024 + 1024 + 20, wz(1));   // the west wall of sector (1, 1), inside its edge
+        check(R(wall) > 220 && B(wall) > 170, "a wall: a bright line");
+        const uint32_t marker = at(wx(0, 5), wz(3));
+        check(R(marker) > 200 && B(marker) < 120, "Lara's marker where she stands");
+        const uint32_t ahead = at(wx(0, 5) + 250, wz(3)), behind = at(wx(0, 5) - 250, wz(3));
+        check(B(ahead) < 90 && B(behind) > 90, "pointing the way she faces (east): its tip ahead, the floor behind");
+    }
+
+    printf("6b. The minimap: round, centred on her, turned with the camera\n");
+    {
+        const int size = 120, d = size + 4;
+        std::vector<uint32_t> src(static_cast<size_t>(d) * d), out(static_cast<size_t>(size) * size);
+        trmap::View v;
+        v.w = v.h = d;
+        v.ppu = size / (8.0 * 1024);   // 8 blocks across: 15 pixels a block
+        v.cx = v.lara_x = wx(0, 5);
+        v.cz = v.lara_z = wz(3);
+        v.lara = true;
+        v.marker = false;
+        v.bg_alpha = 0.62f;
+        trmap::paint(L, v, src.data());
+        auto R = [](uint32_t c) { return static_cast<int>((c >> 16) & 0xFF); };
+        auto B = [](uint32_t c) { return static_cast<int>(c & 0xFF); };
+        auto A = [](uint32_t c) { return static_cast<int>(c >> 24); };
+        auto px = [&](int x, int y) { return out[static_cast<size_t>(y) * size + x]; };
+        const double kHalfPi = 1.5707963267948966;
+        trmap::minimap(src.data(), d, 0.0, kHalfPi, size, out.data());   // north up, she faces east
+        check(A(px(1, 1)) == 0 && A(px(size - 2, size - 2)) == 0, "outside the circle: nothing");
+        check(R(px(60, 44)) > B(px(60, 44)) + 30 && A(px(60, 44)) > 200, "north up: the floor north of her is above");
+        check(B(px(78, 61)) > R(px(78, 61)), "and room 1's water east of her to the right");
+        check(R(px(62, 60)) > 200 && B(px(62, 60)) < 120, "her arrow in the middle");
+        const uint32_t rim = px(60, 3);
+        check(R(rim) > 180 && B(rim) > 120 && A(rim) > 200, "a rim");
+        trmap::minimap(src.data(), d, kHalfPi, kHalfPi, size, out.data());   // the camera looks east
+        check(B(px(61, 42)) > R(px(61, 42)), "camera east: the water east of her is above");
+        check(R(px(44, 60)) > B(px(44, 60)) + 30, "and north is to the left");
+        check(R(px(60, 57)) > 200 && B(px(60, 57)) < 120 && B(px(60, 63)) > B(px(60, 57)) + 40, "her arrow points up (she faces where the camera looks)");
+        double nx, ny;
+        trmap::minimap_north(kHalfPi, size, &nx, &ny);
+        check(nx < -40 && std::abs(ny) < 1, "the N spot on the rim, to the left");
+    }
+
+}
+
+// ---- a loader and a game of our own ----
+
+struct FakeRow {
+    TrmlRow row;
+    double value;
+};
+static std::map<std::string, FakeRow> g_rows;
+static std::map<std::string, TrmlView> g_views;
+static TrmlTickFn g_tick = nullptr;
+static uint8_t* g_base = nullptr;
+static bool g_in_level = true;
+static std::string g_lang = "en";
+static std::map<std::string, std::string> g_words;      // of g_lang, from lang\*.txt as they are in the repository
+
+static const char* const kLanguages[] = {"en", "de", "fr", "it", "es", "cs", "fi", "el", "hu", "nl",
+                                         "pl", "pt", "ru", "uk", "sk", "sv", "tr", "da", "ja", "zh"};
+static void speak(const char* language) {
+    g_lang = language;
+    g_words.clear();
+    std::ifstream f("../../../lang/" + g_lang + ".txt");
+    for (std::string l; std::getline(f, l);)
+        if (const size_t cut = l.find(" = "); l[0] != ';' && cut != std::string::npos) g_words[l.substr(0, cut)] = l.substr(cut + 3);
+    CHECK(g_words.empty() == (g_lang == "en"));
+}
+static const char* said(const char* english) {
+    if (g_lang == "en") return english;
+    const auto w = g_words.find(english);
+    if (w == g_words.end()) printf("%s: no '%s'\n", g_lang.c_str(), english);
+    CHECK(w != g_words.end());
+    return w == g_words.end() ? english : w->second.c_str();
+}
+static std::string g_shown_by_mod;
+static int g_keys = 0;
+static int g_timer = 0;
+
+extern "C" const TrmlModInfo* trml_mod_info(void);
+extern "C" int trml_mod_init(const TrmlHost*, TrmlMod*);
+
+static const TrmlHost kHost = {
+    sizeof(TrmlHost), TRML_API,
+    [](TrmlMod*, const char* t) { printf("    log: %s\n", t); },
+    [](TrmlMod*, const char*, const char*, int32_t) { return 1; },
+    [](TrmlMod*, const TrmlRow* r) {
+        if (r->kind != TRML_HEADING) CHECK(g_rows.insert({r->id, {*r, r->value}}).second);
+        return 1;
+    },
+    [](TrmlMod*, const char* id) { return g_rows.at(id).value; },
+    [](TrmlMod*, const char* id, double v) { g_rows.at(id).value = v; return 1; },
+    [](TrmlMod*, const char*, const char*) { return 1; },
+    [](TrmlMod*, const char*, int) { return 1; },
+    [](TrmlMod*, TrmlTickFn f, void*) { g_tick = f; return 1; },
+    [] { return g_in_level ? 1 : 0; },
+    [] { return tomb::now->bit; },
+    [] { return g_base; },
+    [] { return g_lang.c_str(); },
+    [](TrmlMod*, const TrmlView* v) { return g_views.insert({v->id, *v}).second ? 1 : 0; },
+    [](TrmlMod*, const char* id, int) { g_shown_by_mod = id; return 1; },
+    [](TrmlMod*, const char* id, char* out, int n) {
+        const FakeRow& r = g_rows.at(id);
+        if (r.row.kind == TRML_KEY) snprintf(out, n, "%c", static_cast<int>(r.value));
+        else snprintf(out, n, "%g", r.value);
+        return 1;
+    },
+    [](TrmlMod*, uint32_t, const uint8_t*, int32_t, const void*, void**) { return 0; },
+    [](TrmlMod*, const char* en) { return said(en); }};
+
+static uint8_t g_lara[tomb::ITEM_STRIDE];
+static void stand(int room, int x, int y, int z, int yaw = 0) {
+    put<int32_t>(g_lara, tomb::ITEM_POS_X, x);
+    put<int32_t>(g_lara, tomb::ITEM_POS_Y, y);
+    put<int32_t>(g_lara, tomb::ITEM_POS_Z, z);
+    put<int16_t>(g_lara, tomb::ITEM_ROOM, static_cast<int16_t>(room));
+    put<int16_t>(g_lara, tomb::ITEM_ROT_Y, static_cast<int16_t>(yaw));
+}
+static void ticks(int n = 1) {
+    for (int i = 0; i < n; ++i) {
+        put<int32_t>(g_base, tomb::now->level_timer, g_timer++);
+        g_tick(nullptr, TRML_TICK_PRE);
+        g_tick(nullptr, TRML_TICK_POST);
+    }
+}
+static void game_memory(void* rooms, int count, void* fd, void* items) {
+    put(g_base, tomb::now->lara_item, g_lara);
+    put(g_base, tomb::now->rooms, rooms);
+    put(g_base, tomb::now->room_count, static_cast<int16_t>(count));
+    put(g_base, tomb::now->floor_data, fd);
+    put(g_base, tomb::now->items, items);
+}
+static void start_mod() {
+    g_base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x600000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    CHECK(std::string(trml_mod_info()->id) == "map" && trml_mod_init(&kHost, nullptr) == 1);
+    CHECK(g_tick && g_views.size() == 2 && g_views.at("map").kind == TRML_SCREEN && g_views.at("minimap").kind == TRML_HUD);
+    CHECK(std::string(g_views.at("map").key) == "map_key" && g_rows.at("map_key").value == 'M');
+    wchar_t dir[MAX_PATH];
+    GetFullPathNameW(L"files", MAX_PATH, dir, nullptr);
+    level::init(dir);                                   // (this run's own folder)
+    level::carried = [](int object) { return object == tomb::now->key1 ? g_keys : 0; };
+}
+static trmap::Level view() {
+    const auto l = level::now().level;
+    return l ? *l : trmap::Level();
+}
+
+// A view as the loader runs it.
+struct Shown {
+    TrmlView v;
+    std::vector<uint32_t> pix;
+    int w = 0, h = 0;
+    uint8_t keys[256] = {};
+    TrmlInput in = {};
+    double ms = 0;                                      // what the last drawing took
+    explicit Shown(const char* id) : v(g_views.at(id)) { in.size = sizeof in; in.keys = keys; in.dt = 0.016f; }
+    bool draw(int nw, int nh, uint64_t now) {
+        const bool fresh = nw != w || nh != h;
+        w = nw;
+        h = nh;
+        if (fresh) pix.assign(static_cast<size_t>(w) * h, 0);
+        const TrmlFrame f = {sizeof f, w, h, pix.data(), fresh, now, v.kind == TRML_SCREEN ? &in : nullptr};
+        LARGE_INTEGER hz, a, b;
+        QueryPerformanceFrequency(&hz);
+        QueryPerformanceCounter(&a);
+        const bool changed = v.draw(v.user, &f) != 0;
+        QueryPerformanceCounter(&b);
+        ms = static_cast<double>(b.QuadPart - a.QuadPart) * 1000 / static_cast<double>(hz.QuadPart);
+        return changed;
+    }
+};
+
+// ---- the mod on the hand-made level ----
+
+static int16_t first_of(int kind) {
+    for (const tomb::Marked& m : tomb::now->marked)
+        if (m.kind == kind) return m.first;
+    return -1;
+}
+
+static void mod_tests() {
+    build_level();
+    std::vector<uint8_t> no_items(8 * tomb::ITEM_STRIDE);
+    for (int i = 0; i < 4; ++i) put<int16_t>(g_rooms + i * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, -1);
+    game_memory(g_rooms, 4, g_fd, no_items.data());
+    TrmlRect r = {};
+    const TrmlView &map = g_views.at("map"), &mini = g_views.at("minimap");
+    check(!map.place(map.user, 1280, 720, nullptr) && !mini.place(mini.user, 1280, 720, &r), "before any level: neither can be shown");
+    put<int32_t>(g_base, tomb::now->level_number, 1);
+    stand(0, wx(0, 1), 0, wz(1));
+    g_in_level = false;
+    ticks();
+    check(!level::now().level, "a demo on the title screen: nothing is read");
+    g_in_level = true;
+    g_timer = 0;
+    ticks();
+    trmap::Level V = view();
+    const int first = trmap::count_seen(V);
+    check(V.number == 1 && V.rooms.size() == 4 && first > 0 && seen(V, 0, 1, 1), "level 1 read, her surroundings explored");
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, L"files\\L01_%08X.map", V.hash);
+    check(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "a fresh level writes its file at once");
+    const unsigned version = level::now().version;
+    ticks(5);
+    check(trmap::count_seen(view()) == first && level::now().version == version, "standing still: nothing new, nothing to draw");
+    stand(0, wx(0, 5), 0, wz(3));
+    ticks();
+    const int walked = trmap::count_seen(view());
+    check(walked > first && seen(view(), 1, 1, 3), "walked on: more, room 1 through the opening");
+    check(map.place(map.user, 1280, 720, nullptr) != 0, "now the map can be opened");
+
+    put<int32_t>(g_base, tomb::now->level_number, 2);
+    g_timer = 500;
+    ticks();
+    V = view();
+    check(V.number == 2 && trmap::count_seen(V) > 0 && trmap::count_seen(V) < walked, "level 2, no file yet: only what she sees now");
+    put<int32_t>(g_base, tomb::now->level_number, 1);
+    g_timer = 900;
+    stand(0, wx(0, 1), 0, wz(1));
+    ticks();
+    V = view();
+    check(V.number == 1 && trmap::count_seen(V) == walked && seen(V, 1, 1, 3), "level 1 again: read from its file");
+
+    uint8_t tmp[tomb::ROOM_SIZE], *a = g_rooms + tomb::ROOM_SIZE, *b = g_rooms + 3 * tomb::ROOM_SIZE;
+    memcpy(tmp, a, sizeof tmp);
+    memcpy(a, b, sizeof tmp);
+    memcpy(b, tmp, sizeof tmp);
+    put<int16_t>(a, tomb::ROOM_FLIPPED, 3);              // as FlipMap leaves them
+    put<int16_t>(b, tomb::ROOM_FLIPPED, -1);
+    put<int32_t>(g_base, tomb::now->flip_status, 1);
+    ticks();
+    V = view();
+    check(trmap::count_seen(V) == walked && V.rooms[3].twin && seen(V, 1, 1, 3), "a flip map: read again, nothing lost");
+    g_timer = 0;
+    ticks();
+    check(trmap::count_seen(view()) == first, "started again from its beginning: only what she sees there");
+
+    // A door shuts and opens again (its sectors become walls meanwhile).
+    stand(0, wx(0, 5), 0, wz(3));
+    ticks();
+    const int before = trmap::count_seen(view());
+    uint8_t saved[tomb::SECTOR_STRIDE];
+    memcpy(saved, sector(0, 6, 3), sizeof saved);
+    set_sector(0, 6, 3, trmap::kWall, trmap::kWall);
+    ticks(60);
+    V = view();
+    check(V.rooms[0].door[3 + 6 * 7] == -1 && trmap::count_seen(V) == before, "a door shuts: a wall within 2 s, nothing lost");
+    memcpy(sector(0, 6, 3), saved, sizeof saved);
+    ticks(60);
+    check(view().rooms[0].door[3 + 6 * 7] == 1, "it opens: the opening is back");
+
+    // Markers. Items: 0 keyhole 1 (room 0; 1, 5); 1 door (0; 6, 3); 2 lever (1; 2, 5); 3 door (0; 3, 6); 4 trapdoor nothing
+    // opens (0; 2, 3); 5 puzzle slot 1 (0; 5, 1). Triggers in room 0: (1, 4) key trigger of item 0 -> door 1; (1, 3) pad ->
+    // door 1; (2, 4) switch trigger of item 2 -> a camera (two words), door 3.
+    static std::vector<uint8_t> items(8 * tomb::ITEM_STRIDE, 0);
+    struct It { int16_t obj; int room, xi, zi; };
+    const int16_t keyhole = tomb::now->marked[0].first, lever = first_of(trmap::kMarkLever), door = first_of(trmap::kMarkDoor);
+    const It its[6] = {{keyhole, 0, 1, 5}, {door, 0, 6, 3}, {lever, 1, 2, 5}, {int16_t(door + 1), 0, 3, 6},
+                       {first_of(trmap::kMarkHatch), 0, 2, 3}, {tomb::now->puzzle_hole1, 0, 5, 1}};
+    auto item = [&](int i) { return items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE; };
+    int16_t last[4] = {-1, -1, -1, -1};
+    for (int16_t i = 0; i < 6; ++i) {
+        const It& t = its[i];
+        put<int16_t>(item(i), tomb::ITEM_OBJECT, t.obj);
+        put<int16_t>(item(i), tomb::ITEM_ROOM, static_cast<int16_t>(t.room));
+        put<int32_t>(item(i), tomb::ITEM_POS_X, wx(t.room, t.xi));
+        put<int32_t>(item(i), tomb::ITEM_POS_Z, wz(t.zi));
+        put<int16_t>(item(i), tomb::ITEM_STATE, static_cast<int16_t>(t.obj == lever ? 1 : 0));
+        put<int16_t>(item(i), tomb::ITEM_NEXT_ITEM, -1);
+        if (last[t.room] < 0) put<int16_t>(g_rooms + t.room * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, i);
+        else put<int16_t>(item(last[t.room]), tomb::ITEM_NEXT_ITEM, i);
+        last[t.room] = i;
+    }
+    const uint16_t trig[] = {0x8304, 0x3E00, 0x0000, 0x8001, 0x8204, 0x3E00, 0x0002, 0x0400, 0x0000, 0x8003, 0x8104, 0x3E00, 0x8001};
+    memcpy(g_fd + 16, trig, sizeof trig);
+    set_sector(0, 1, 4, 0, -16, 255, 255, 16);
+    set_sector(0, 2, 4, 0, -16, 255, 255, 20);
+    set_sector(0, 1, 3, 0, -16, 255, 255, 26);
+    static std::vector<uint8_t> anims(16 * tomb::ANIM_STRIDE, 0);   // the lever's object starts on animation 7, state 1
+    put<int16_t>(anims.data() + 7 * tomb::ANIM_STRIDE, tomb::ANIM_STATE, 1);
+    put(g_base, tomb::now->anims, anims.data());
+    put<int16_t>(g_base + tomb::now->objects + lever * tomb::OBJECT_STRIDE, tomb::OBJECT_ANIM_INDEX, 7);
+    put(g_base, tomb::now->items, items.data());
+    auto mark = [&](int i) {
+        for (const trmap::Mark& m : view().marks)
+            if (m.item == i) return m;
+        return trmap::Mark();
+    };
+    put<int32_t>(g_base, tomb::now->level_number, 3);
+    g_timer = 0;
+    stand(0, wx(0, 1), 0, wz(1));
+    ticks();
+    check(view().number == 3 && view().marks.size() == 6, "a new level: its six markers");
+    check(mark(0).kind == trmap::kMarkKeyhole && mark(2).kind == trmap::kMarkLever && mark(5).kind == trmap::kMarkPuzzle &&
+              mark(4).kind == trmap::kMarkHatch, "keyhole, lever, slot, trapdoor");
+    check(mark(1).lock == trmap::kLockKey && mark(3).lock == trmap::kLockLever && mark(4).lock == trmap::kLockNone,
+          "what opens each door");
+    check(!mark(2).done && !mark(0).found && !mark(3).found, "the lever as it starts; nothing found behind the raised blocks");
+    stand(0, wx(0, 1), 0, wz(4));
+    ticks();
+    check(mark(0).found && mark(3).found && !mark(1).found && !mark(5).found, "she walks up: what she sees is found");
+    check(!trmap::mark_urgent(mark(0)) && trmap::mark_locked(mark(3)), "no key yet, the door locked");
+    g_keys = 1;
+    ticks(10);
+    check(mark(0).have && trmap::mark_urgent(mark(0)), "she has the key: the keyhole wants her");
+    put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_ACTIVE);
+    g_keys = 0;
+    ticks(10);
+    check(mark(0).done && !trmap::mark_urgent(mark(0)), "the key is used");
+    put<int16_t>(item(1), tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
+    put<int16_t>(item(2), tomb::ITEM_STATE, 0);
+    ticks(10);
+    check(mark(1).done && !trmap::mark_locked(mark(1)) && mark(2).done && mark(2).used, "the door opens, the lever is pulled");
+    put<int16_t>(item(2), tomb::ITEM_STATE, 1);
+    put<uint16_t>(item(5), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_MASK);
+    ticks(10);
+    check(!mark(2).done && mark(2).used && mark(5).hidden, "pulled back: still used; an invisible item: hidden");
+
+    // Closing the map saves; the file has the markers too.
+    map.shown(map.user, 0);
+    ticks();
+    put<int32_t>(g_base, tomb::now->level_number, 2);
+    ticks();
+    put<int32_t>(g_base, tomb::now->level_number, 3);
+    stand(0, wx(0, 5), 0, wz(3));
+    ticks();
+    check(mark(0).found && mark(3).found && mark(2).used, "loaded again: found and used are back");
+    std::vector<uint8_t> f = trmap::save_seen(view());
+    trmap::Level W = view();
+    for (trmap::Mark& m : W.marks) m.found = false;
+    f.resize(f.size() - 4 - 5 * W.marks.size());
+    f[4] = 1;
+    check(trmap::load_seen(W, f.data(), f.size()) && !W.marks[0].found, "a file of version 1 (no markers) still loads");
+
+    // The big map: moved, zoomed, centred, and drawn only when something has changed.
+    Shown big("map");
+    big.v.shown(big.v.user, 1);
+    check(big.draw(640, 360, 1000) && !big.draw(640, 360, 1016), "drawn once, not again");
+    const auto start = big.pix;
+    big.in.left_held = 1;
+    big.in.mouse_dx = 80;
+    check(big.draw(640, 360, 1032) && big.pix != start, "dragged");
+    big.in.left_held = 0;
+    check(!big.draw(640, 360, 1048), "the mouse alone moves nothing");
+    big.in.mouse_dx = 0;
+    big.keys[VK_SPACE] = 3;
+    check(big.draw(640, 360, 1064) && big.pix == start, "Space: back to her");
+    big.keys[VK_SPACE] = 0;
+    big.in.wheel = 1;
+    check(big.draw(640, 360, 1080), "zoomed in");
+    big.in.wheel = -1;
+    check(big.draw(640, 360, 1096) && big.pix == start, "and out again");
+    big.in.wheel = 0;
+    big.keys['W'] = 1;
+    check(big.draw(640, 360, 1112), "W moves it");
+    big.keys['W'] = 0;
+    big.in.stick_x = 1;
+    check(big.draw(640, 360, 1128), "so does the pad");
+    big.in.stick_x = 0;
+    g_rows.at("marks").value = 0;
+    check(big.draw(640, 360, 1144), "the markers switched off");
+    g_rows.at("marks").value = 1;
+
+    // The minimap: where, how large, when.
+    check(mini.place(mini.user, 1280, 720, &r) && r.w == 158 && r.h == 158 && r.x == 18 && r.y == 720 - 158 - 18, "bottom left");
+    g_rows.at("corner").value = 1;
+    check(mini.place(mini.user, 1280, 720, &r) && r.x == 1280 - 158 - 18 && r.y == 18, "top right");
+    Shown small("minimap");
+    check(small.draw(158, 158, 5000) && !small.draw(158, 158, 5100), "drawn once, not again");
+    stand(0, wx(0, 5) + 64, 0, wz(3));
+    ticks();
+    check(!small.draw(158, 158, 5020) && small.draw(158, 158, 5140), "she moves: again, at most 30 times a second");
+    put<int32_t>(g_base, tomb::now->camera_target, 1000);
+    ticks();
+    check(small.draw(158, 158, 5200), "the camera turns");
+    g_rows.at("minimap_key").row.on_press(g_rows.at("minimap_key").row.user, "minimap_key");
+    check(!mini.place(mini.user, 1280, 720, &r), "its key hides it");
+    g_rows.at("open").row.on_press(g_rows.at("open").row.user, "open");
+    check(g_shown_by_mod == "map", "the button of the page opens the map");
+}
+
+// ---- the mod in a real level ----
+
+static void write_png(const char* name, const std::vector<uint32_t>& pix, int w, int h) {
+    using namespace Gdiplus;
+    Bitmap b(w, h, PixelFormat32bppARGB);
+    Graphics g(&b);
+    g.Clear(Color(255, 70, 84, 78));                    // something of a game behind it
+    Bitmap top(w, h, w * 4, PixelFormat32bppPARGB, reinterpret_cast<BYTE*>(const_cast<uint32_t*>(pix.data())));
+    g.DrawImage(&top, 0, 0, w, h);
+    const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+    CHECK(b.Save(std::wstring(name, name + strlen(name)).c_str(), &png, nullptr) == Ok);
+}
+
+static void real_level(const char* file, int number) {
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    LevelFile p;
+    CHECK(p.load(file));
+    if (p.room < 0) return;
+    game_memory(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data());
+    put<int32_t>(g_base, tomb::now->level_number, number);
+    put<int32_t>(g_base, tomb::now->camera_pos, p.x - 1500);
+    put<int32_t>(g_base, tomb::now->camera_pos + 8, p.z - 2500);
+    put<int32_t>(g_base, tomb::now->camera_target, p.x);
+    put<int32_t>(g_base, tomb::now->camera_target + 8, p.z);
+    stand(p.room, p.x, p.y, p.z, 0x2000);
+    ticks();
+    const trmap::Level L = view();
+    CHECK(static_cast<int>(L.rooms.size()) == p.room_count && !L.marks.empty() && trmap::count_seen(L) > 0);
+    // She stands on every floor of the first two thirds of the rooms.
+    double worst = 0, sum = 0;
+    int n = 0;
+    LARGE_INTEGER hz, a, b;
+    QueryPerformanceFrequency(&hz);
+    for (int r = 0; r < p.room_count * 2 / 3; ++r) {
+        const trmap::Room& R = L.rooms[r];
+        for (int k = 0; k < R.sectors() && !R.twin; ++k) {
+            if (R.floor[k] == trmap::kWall || R.pit[k] != trmap::kNoRoom) continue;
+            stand(r, R.x + k / R.nz * 1024 + 512, trmap::floor_y(R, k, 512, 512), R.z + k % R.nz * 1024 + 512);
+            QueryPerformanceCounter(&a);
+            ticks();
+            QueryPerformanceCounter(&b);
+            const double ms = static_cast<double>(b.QuadPart - a.QuadPart) * 1000 / static_cast<double>(hz.QuadPart);
+            worst = std::max(worst, ms);
+            sum += ms;
+            ++n;
+        }
+    }
+    stand(p.room, p.x, p.y, p.z, 0x2000);
+    ticks();
+    int found = 0;
+    for (const trmap::Mark& m : view().marks) found += m.found;
+    printf("%s: %d rooms, %zu markers, %d found; %d sectors seen; a tick %.2f ms, the longest %.2f\n", file, p.room_count,
+           L.marks.size(), found, trmap::count_seen(view()), sum / n, worst);
+    CHECK(sum / n < 5);                                 // (of the 33 a tick may last)
+
+    speak("it");
+    Shown big("map");
+    big.v.shown(big.v.user, 1);
+    CHECK(big.draw(1920, 1080, 1000));
+    write_png("map.png", big.pix, big.w, big.h);
+    if (number == 1)                                    // the other languages, to be looked at, on a small window
+        for (const char* l : kLanguages) {
+            speak(l);
+            CHECK(big.draw(1024, 768, 1008));
+            write_png((std::string("map_") + l + ".png").c_str(), big.pix, big.w, big.h);
+        }
+    speak("it");
+    big.in.wheel = -5;
+    CHECK(big.draw(1920, 1080, 1016));
+    write_png("map_far.png", big.pix, big.w, big.h);
+    printf("the map: %.1f ms at 1920x1080", big.ms);
+    big.in.wheel = 0;
+    CHECK(big.draw(3840, 2160, 1032));
+    printf(", %.1f ms at 3840x2160\n", big.ms);
+    Shown small("minimap");
+    CHECK(small.draw(238, 238, 5000));
+    write_png("minimap.png", small.pix, 238, 238);
+    printf("the minimap: %.1f ms\n", small.ms);
+}
+
+// The game's own GetFloor and GetHeight, from a copy of its DLL that is not started, beside what the mod makes of the same
+// places: the shapes of rooms, sectors and floor data are the ones in src/games.h.
+static void floors(const char* dll, int count, char** files) {
+    char path[MAX_PATH];
+    GetFullPathNameA(dll, MAX_PATH, path, nullptr);
+    g_base = reinterpret_cast<uint8_t*>(LoadLibraryA(path));
+    CHECK(g_base != nullptr);
+    if (!g_base) return;
+    const auto get_floor = reinterpret_cast<const uint8_t* (*)(int, int, int, int16_t*)>(g_base + tomb::now->get_floor);
+    const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
+    uint32_t seed = 1;
+    const auto random = [&](int n) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 8) % n; };
+    for (int i = 0; i < count; ++i) {
+        LevelFile p;
+        trmap::Level L;
+        CHECK(p.load(files[i]));
+        if (p.room < 0) continue;
+        game_memory(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data());
+        CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &L));
+        int asked = 0, elsewhere = 0, other_height = 0, moved = 0;
+        for (int r = 0; r < p.room_count; ++r) {
+            const trmap::Room& R = L.rooms[r];
+            for (int n = 0; n < 400; ++n) {
+                const int k = random(R.sectors());
+                if (R.floor[k] == trmap::kWall && R.door[k] < 0) continue;
+                const int x = R.x + k / R.nz * 1024 + random(1024), z = R.z + k % R.nz * 1024 + random(1024);
+                const int y = (R.floor[k] == trmap::kWall ? 0 : R.floor[k] * 256) + random(8192) - 6144;   // (also above and below it)
+                int16_t room = static_cast<int16_t>(r);
+                const uint8_t* s = get_floor(x, y, z, &room);
+                int mine = r, at = 0;
+                ++asked;
+                if (!trmap::locate(L, x, y, z, &mine, &at) || mine != room || p.sectors[mine].data() + at * tomb::SECTOR_STRIDE != s) {
+                    ++elsewhere;
+                    continue;
+                }
+                moved += mine != r;
+                const int height = get_height(s, x, y, z);
+                for (int below; (below = trmap::room_below(L.rooms[mine], at, x - L.rooms[mine].x, z - L.rooms[mine].z)) != trmap::kNoRoom;) {
+                    mine = below;
+                    const trmap::Room& Q = L.rooms[mine];
+                    at = std::clamp((z - Q.z) >> 10, 0, Q.nz - 1) + std::clamp((x - Q.x) >> 10, 0, Q.nx - 1) * Q.nz;
+                }
+                const trmap::Room& Q = L.rooms[mine];
+                other_height += height != trmap::floor_y(Q, at, x - Q.x, z - Q.z);
+            }
+        }
+        printf("%s: %d places, %d in another room, %d elsewhere, %d of another height\n", strrchr(files[i], '\\') + 1, asked, moved, elsewhere, other_height);
+        CHECK(asked > 1000 && moved > 100 && !elsewhere && !other_height);
+    }
+}
+
+// The levels' names in every language of the game (its folder TEXT, or a copy), and the help line inside a small window.
+static void texts(const std::wstring& folder) {
+    const bool first = tomb::now == &tomb::TR1, second = tomb::now == &tomb::TR2;
+    const int levels = first ? 20 : second ? 24 : 27;
+    for (const char* l : kLanguages) {
+        for (int n = 0; n < levels; ++n) {
+            const std::string& name = level_name(folder, l, n);
+            if (name.empty()) printf("%s: level %d has no name\n", l, n);
+            CHECK(!name.empty() && name.find_first_of("=\r\n") == std::string::npos);
+        }
+        speak(l);
+        text_language(l);
+        const std::string dot = "   \xC2\xB7   ";
+        const std::string keys = said("drag / W A S D: move") + dot + said("wheel / + -: zoom") + dot + said("right click / Space: Lara") +
+                                 dot + "M / " + said("Esc: close");
+        const int w = text_width(keys.c_str(), FACE_TEXT, 768 * 19 / 1000), room = 1024 - 2 * 23;
+        if (w > room) printf("%s: the help line is %d wide, not %d\n", l, w, room);
+        CHECK(w <= room);
+    }
+    if (first) CHECK(level_name(folder, "en", 1) == "Caves" && level_name(folder, "de", 0) == "Laras Anwesen" && level_name(folder, "en", 19) == "The Hive");
+    else if (second) CHECK(level_name(folder, "en", 1) == "The Great Wall" && level_name(folder, "it", 2) == "Venezia" && level_name(folder, "en", 23) == "Nightmare in Vegas");
+    else CHECK(level_name(folder, "en", 0) == "Lara's Home" && level_name(folder, "en", 13) == "Nevada Desert" && level_name(folder, "en", 26) == "Reunion");
+    CHECK(level_name(folder, "en", levels).empty() && level_name(folder, "en", -1).empty() && level_name(folder, "xx", 1).empty());
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    tomb::now = &tomb::game(1u << (atoi(argv[1]) - 1));
+    if (argc > 4 && !strcmp(argv[2], "floors")) {
+        floors(argv[3], argc - 4, argv + 4);
+        const int code = finish();
+        fflush(stdout);
+        TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));   // (the game's DLL is not asked to clean up)
+    }
+    if (argc == 4 && !strcmp(argv[2], "texts")) {
+        texts(std::wstring(argv[3], argv[3] + strlen(argv[3])));
+        return finish();
+    }
+    if (argc == 4) {
+        start_mod();
+        real_level(argv[2], atoi(argv[3]));
+        return finish();
+    }
+    core_tests();
+    start_mod();
+    mod_tests();
+    return finish();
+}

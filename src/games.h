@@ -1,0 +1,118 @@
+// What the mod knows of each game: addresses in its DLL (offsets from where it is loaded), object numbers, level names. The
+// structures behind them are the same in the three games. For Steam build 25209630: tomb1.dll with SHA-256 979990f9...1687,
+// tomb2.dll with c91e8fe7...3d1a, tomb3.dll with 067a1861...2e30; the loader starts no mod with any other build.
+// TR1's come from Tomb Raider Remastered Remastered (src/game_tr1.h; linerec, MIT), found there by reverse engineering; those
+// of TR2 and TR3 were found by comparing the three DLLs, which are built from much the same code.
+#pragma once
+#include <cstdint>
+
+#include "../sdk/trml.h"
+
+namespace tomb {
+
+// ROOM. Its sectors: (xi, zi) is number zi + xi * ROOM_NZ, 1024 units each.
+constexpr uint32_t ROOM_SIZE      = 0xA8;
+constexpr int      MAX_ROOMS_SANITY = 4096;
+constexpr uint32_t ROOM_SECTORS   = 0x10;         // SECTOR*
+constexpr uint32_t ROOM_X         = 0x28;         // int32: the world position of the grid's corner
+constexpr uint32_t ROOM_Z         = 0x30;         // int32
+constexpr uint32_t ROOM_NZ        = 0x3C;         // int16
+constexpr uint32_t ROOM_NX        = 0x3E;         // int16
+constexpr uint32_t ROOM_ITEM_LIST = 0x60;         // int16: the first item in the room, -1 none
+constexpr uint32_t ROOM_FLIPPED   = 0x64;         // int16: its flip-map twin (the unused half), -1 none
+constexpr uint32_t ROOM_FLAGS     = 0x66;         // uint16, bit 0 = water
+// SECTOR. Heights in clicks of 256 units; floor -127 = a wall. A shut door makes its sectors walls until it opens.
+constexpr uint32_t SECTOR_STRIDE   = 0x0C;
+constexpr uint32_t SECTOR_FD_INDEX = 0x00;        // uint16 into the floor data, 0 = none
+constexpr uint32_t SECTOR_PIT      = 0x08;        // uint8: the room below, 255 none
+constexpr uint32_t SECTOR_FLOOR    = 0x09;        // int8
+constexpr uint32_t SECTOR_SKY      = 0x0A;        // uint8: the room above
+constexpr uint32_t SECTOR_CEILING  = 0x0B;        // int8
+// ITEM
+constexpr uint32_t ITEM_STRIDE    = 0xE50;
+constexpr uint32_t ITEM_OBJECT    = 0x10;         // int16
+constexpr uint32_t ITEM_STATE     = 0x12;         // int16: its animation state
+constexpr uint32_t ITEM_ROOM      = 0x1C;         // int16
+constexpr uint32_t ITEM_NEXT_ITEM = 0x1E;         // int16: the next one in the room
+constexpr uint32_t ITEM_POS_X     = 0x58;         // int32; y grows downward
+constexpr uint32_t ITEM_POS_Y     = 0x5C;
+constexpr uint32_t ITEM_POS_Z     = 0x60;
+constexpr uint32_t ITEM_ROT_Y     = 0x66;         // int16: 65536 = 360 degrees, 0 = +z, 0x4000 = +x
+constexpr uint32_t ITEM_FLAGS     = 0x1E4;        // uint16
+constexpr uint16_t ITEM_STATUS_MASK = 0x06;       // 0 not active yet, 2 active, 4 done, 6 invisible
+constexpr uint16_t ITEM_STATUS_ACTIVE = 0x02;
+// OBJECT_INFO, ANIM: an item starts in the state of its object's first animation.
+constexpr uint32_t OBJECT_STRIDE     = 0x900;
+constexpr uint32_t OBJECT_ANIM_INDEX = 0x48;      // int16
+constexpr uint32_t ANIM_STRIDE       = 0x28;
+constexpr uint32_t ANIM_STATE        = 0x0A;      // int16
+constexpr int16_t  DOOR_STATE_OPEN   = 1;
+
+// What the map marks.
+enum MarkKind : uint8_t { kMarkKeyhole = 1, kMarkPuzzle = 2, kMarkLever = 3, kMarkDoor = 4, kMarkHatch = 5 };
+struct Marked {
+    int16_t first, count;          // the objects first, first + 1...
+    uint8_t kind;
+    uint8_t sub;                   // keyholes, puzzle slots: which key or piece fits the first (0..3), the next one the
+};                                 // next; levers: 1 = under water
+
+struct Game {
+    uint32_t bit;                  // TRML_GAME_TR1...
+    uint32_t lara_item;            // ITEM*, null between levels
+    uint32_t level_number;         // int32: 0 = Lara's Home
+    uint32_t level_timer;          // int32: ticks played in it; 0 in the first one, a save brings its own
+    uint32_t room_count;           // int16
+    uint32_t rooms;                // ROOM*
+    uint32_t floor_data;           // uint16*
+    uint32_t flip_status;          // int32
+    uint32_t items;                // ITEM*
+    uint32_t anims;                // ANIM*
+    uint32_t objects;              // OBJECT_INFO[object_count]
+    uint32_t camera_pos;           // int32 x, y, z
+    uint32_t camera_target;        // int32 x, y, z: what it looks at
+    uint32_t inv_request;          // int (int object): how many of it she carries
+    uint32_t get_floor;            // SECTOR* (int x, int y, int z, int16* room): only the tests compare themselves with
+    uint32_t get_height;           // int (SECTOR*, int x, int y, int z): these two
+    bool triangles;                // a floor or ceiling can be two triangles, and GetFloor goes by its lowest or highest corner
+    int object_count;
+    int16_t key1, puzzle1;         // what she carries: four of each
+    int16_t puzzle_hole1, puzzle_done1;   // the four slots, and what they become once filled
+    int16_t gong;                  // a keyhole of sorts: nothing in it says that it has been struck; 0 = the game has none
+    Marked marked[12];
+    const char* level_names[28];   // in the game's TEXT\<language>\STRINGS.TXT, by level number
+};
+
+inline constexpr Game TR1 = {
+    TRML_GAME_TR1, 0x33EA90, 0x105AB8, 0x4F4BD0, 0x420C30, 0x420D68, 0x420A60, 0x420D64, 0x420D78, 0x420D80, 0x420DA0,
+    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, false, 191, 129, 110, 118, 122, 0,
+    {{137, 4, kMarkKeyhole, 0}, {118, 4, kMarkPuzzle, 0}, {122, 4, kMarkPuzzle, 0},
+     {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0}},
+    {"LVL_GYM", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3A", "LVL_LEVEL3B", "LVL_LEVEL4", "LVL_LEVEL5", "LVL_LEVEL6",
+     "LVL_LEVEL7A", "LVL_LEVEL7B", "LVL_LEVEL8A", "LVL_LEVEL8B", "LVL_LEVEL8C", "LVL_LEVEL10A", "LVL_LEVEL10B",
+     "LVL_LEVEL10C", "LVL_EGYPT", "LVL_CAT", "LVL_END", "LVL_END2"}};
+
+inline constexpr Game TR2 = {
+    TRML_GAME_TR2, 0x37CBB0, 0x15F208, 0x532D2C, 0x434D30, 0x45EEE0, 0x434B58, 0x434E1C, 0x532700, 0x45EEE8, 0x45EF00,
+    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, false, 265, 193, 174, 182, 186, 226,
+    {{201, 4, kMarkKeyhole, 0}, {226, 1, kMarkKeyhole, 1}, {227, 1, kMarkKeyhole, 1},   // (the gong and the detonator: the second key)
+     {182, 4, kMarkPuzzle, 0}, {186, 4, kMarkPuzzle, 0},
+     {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0}},
+    {"LVL_ASSAULT", "LVL_WALL", "LVL_BOAT", "LVL_VENICE", "LVL_OPERA", "LVL_RIG", "LVL_PLATFORM", "LVL_UNWATER", "LVL_KEEL",
+     "LVL_LIVING", "LVL_DECK", "LVL_SKIDOO", "LVL_MONASTRY", "LVL_CATACOMB", "LVL_ICECAVE", "LVL_EMPRTOMB", "LVL_FLOATING",
+     "LVL_XIAN", "LVL_HOUSE", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3", "LVL_LEVEL4", "LVL_LEVEL5"}};
+
+inline constexpr Game TR3 = {
+    TRML_GAME_TR3, 0x3D6AD0, 0x1B882C, 0x594E28, 0x495E30, 0x496D00, 0x495C58, 0x495EB8, 0x4C0D28, 0x4C0D30, 0x4C0D40,
+    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, true, 376, 224, 205, 213, 217, 0,
+    {{232, 4, kMarkKeyhole, 0}, {295, 1, kMarkKeyhole, 1},    // (the detonator in Nevada: the second key)
+     {213, 4, kMarkPuzzle, 0}, {217, 4, kMarkPuzzle, 0},
+     {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0}},
+    {"LVL_HOUSE", "LVL_JUNGLE", "LVL_TEMPLE", "LVL_QUADCHAS", "LVL_TONYBOSS", "LVL_SHORE", "LVL_CRASH", "LVL_RAPIDS",
+     "LVL_TRIBOSS", "LVL_ROOFS", "LVL_SEWER", "LVL_TOWER", "LVL_OFFICE", "LVL_NEVADA", "LVL_COMPOUND", "LVL_AREA51",
+     "LVL_ANTARC", "LVL_MINES", "LVL_CITY", "LVL_CHAMBER", "LVL_STPAUL", "LVL_SCOTLAND", "LVL_WILLSDEN", "LVL_CHUNNEL",
+     "LVL_UNDERSEA", "LVL_ZOO", "LVL_SLINC"}};
+
+inline const Game* now = &TR1;     // the one that runs: set once, as the mod starts
+constexpr const Game& game(uint32_t bit) { return bit == TRML_GAME_TR3 ? TR3 : bit == TRML_GAME_TR2 ? TR2 : TR1; }
+
+}  // namespace tomb

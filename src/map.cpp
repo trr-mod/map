@@ -1,0 +1,292 @@
+// The map and the minimap. Nothing is on them until she has been there: as she goes, the floor around her is filled in, as
+// far as she can see. The level is read by level.cpp, drawn by map_core.cpp; here are the menu page and the two views.
+// Follows Tomb Raider Remastered Remastered (src/map.cpp; linerec, MIT).
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "../sdk/trml.hpp"
+#include "level.h"
+#include "names.h"
+#include "text.h"
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+
+TRML_MOD("map", "Map", "1.4", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+
+using trml::tr;
+
+namespace {
+
+constexpr double kTurn = 6.283185307179586 / 65536;
+
+trml::Value map_key, reveal, marks_on, mini_on, corner, mini_size, mini_blocks, turns;
+std::wstring game_text;                  // the game's folder of texts
+
+// Has what is drawn from these numbers changed?
+struct Signature {
+    uint64_t now = 0, last = 0;
+    void begin() { now = 1469598103934665603ull; }
+    void add(double v) { now = (now ^ static_cast<uint64_t>(std::llround(v))) * 1099511628211ull; }
+    bool changed() const { return now != last; }
+    void drawn() { last = now; }
+};
+
+// ---------------------------------------------------------------- the map
+
+double cx = 0, cz = 0;                   // the world position in its middle
+double zoom = 0;                         // pixels a world unit; 0 = not chosen yet
+bool pad_used = false;                   // the help line names the pad's buttons
+
+bool map_ready() { return trml::in_level() && level::now().level; }
+
+void centre(const level::Pose& p) {
+    cx = p.x;
+    cz = p.z;
+}
+
+void map_shown(bool open) {
+    if (open) centre(level::now().pose);
+    else level::save_soon();
+}
+
+// The key to the markers, bottom left: a line for each sort she has found, with how many there are.
+void paint_legend(const Picture& p, const std::vector<trmap::Mark>& marks, int margin) {
+    using namespace trmap;
+    struct Line { const char* name; uint8_t kind, lock; bool have, done; };
+    static const Line k[] = {
+        {"Keyhole: you have the key", kMarkKeyhole, 0, true, false},
+        {"Slot: you have the piece", kMarkPuzzle, 0, true, false},
+        {"Lever: not pulled yet", kMarkLever, 0, false, false},
+        {"Keyhole: key not found yet", kMarkKeyhole, 0, false, false},
+        {"Slot: piece not found yet", kMarkPuzzle, 0, false, false},
+        {"Locked door: needs a key", kMarkDoor, kLockKey, false, false},
+        {"Locked door: needs a piece", kMarkDoor, kLockPuzzle, false, false},
+        {"Locked door: a lever opens it", kMarkDoor, kLockLever, false, false},
+        {"Locked door: opens some other way", kMarkDoor, kLockOther, false, false},
+        {"Door: shut", kMarkDoor, kLockWalk, false, false},
+        {"Door: open", kMarkDoor, kLockWalk, false, true},
+        {"Keyhole: used", kMarkKeyhole, 0, false, true},
+        {"Slot: used", kMarkPuzzle, 0, false, true},
+        {"Lever: pulled", kMarkLever, 0, false, true},
+    };
+    int count[std::size(k)] = {};
+    for (const Mark& m : marks) {
+        if (!mark_shown(m)) continue;
+        const uint8_t kind = m.kind == kMarkHatch ? uint8_t(kMarkDoor) : m.kind;
+        const bool done = kind == kMarkLever ? m.used : m.done;
+        const uint8_t lock = kind != kMarkDoor ? uint8_t(0) : done ? uint8_t(kLockWalk) : m.lock;
+        for (size_t i = 0; i < std::size(k); ++i)
+            if (k[i].kind == kind && k[i].done == done && k[i].lock == lock && (done || k[i].have == m.have)) {
+                ++count[i];
+                break;
+            }
+    }
+    const int step = std::max(20, p.h * 30 / 1000), px = std::max(11, p.h * 19 / 1000);
+    const double s = step * 0.30;
+    int y = p.h - margin - step * 2;
+    for (int i = static_cast<int>(std::size(k)) - 1; i >= 0; --i) {
+        if (!count[i]) continue;
+        Mark look;
+        look.kind = k[i].kind;
+        look.found = true;
+        look.have = k[i].have;
+        look.done = look.used = k[i].done;
+        look.lock = k[i].lock;
+        mark_icon(p.pix, p.w, p.h, margin + s * 1.6, y, s, look);
+        char b[128];
+        snprintf(b, sizeof b, "%s  %d", tr(k[i].name), count[i]);
+        draw_text(p, b, FACE_TEXT, px, static_cast<int>(margin + s * 4.2), y, ALIGN_LEFT, mark_urgent(look) ? trml::theme().hi : trml::theme().ink);
+        y -= step;
+    }
+}
+
+bool map_draw(const TrmlFrame& f) {
+    const level::Now now = level::now();
+    if (!now.level) return false;
+    const TrmlInput& in = *f.input;
+    const auto held = [&](std::initializer_list<int> keys) {
+        return std::any_of(keys.begin(), keys.end(), [&](int vk) { return in.keys[vk] & 1; });
+    };
+    // Where it looks: three quarters of its height a second; the zoom doubles in a third of one.
+    const double least = f.h / (160.0 * trmap::kSector), most = f.h / (6.0 * trmap::kSector);
+    if (zoom <= 0) zoom = f.h / (32.0 * trmap::kSector);
+    const double in_out = held({VK_ADD, VK_OEM_PLUS, VK_PRIOR, 'E'}) - held({VK_SUBTRACT, VK_OEM_MINUS, VK_NEXT, 'Q'}) +
+                          in.trigger_r - in.trigger_l;
+    zoom = std::clamp(zoom * std::pow(1.25, in.wheel) * std::exp2(in_out * in.dt * 3), least, most);
+    const double step = 0.75 * f.h / zoom * in.dt;
+    cx += (held({'D', VK_RIGHT}) - held({'A', VK_LEFT}) + in.stick_x) * step;
+    cz += (held({'W', VK_UP}) - held({'S', VK_DOWN}) + in.stick_y) * step;
+    if (in.left_held) {
+        cx -= in.mouse_dx / zoom;
+        cz += in.mouse_dy / zoom;
+    }
+    if (in.right_pressed || (in.keys[VK_SPACE] & 2) || (in.keys['C'] & 2) || (in.pad_pressed & 0x1000)) centre(now.pose);
+    if (in.pad_held || in.stick_x != 0 || in.stick_y != 0 || in_out != std::round(in_out)) pad_used = true;
+    else if (in.mouse_dx || in.mouse_dy || in.wheel || held({'W', 'A', 'S', 'D', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT})) pad_used = false;
+
+    const bool marks = static_cast<bool>(marks_on);
+    const char* const language = trml::language();
+    static Signature sig;
+    sig.begin();
+    for (const double v : {double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
+                           double(now.pose.yaw), double(marks), double(pad_used)})
+        sig.add(v);
+    if (!f.fresh && !sig.changed()) return false;
+    sig.drawn();
+
+    text_language(language);
+    const Picture p = {f.pixels, f.w, f.h};
+    trmap::View v;
+    v.cx = cx;
+    v.cz = cz;
+    v.ppu = zoom;
+    v.w = f.w;
+    v.h = f.h;
+    v.lara = true;
+    v.lara_x = now.pose.x;
+    v.lara_y = now.pose.y;
+    v.lara_z = now.pose.z;
+    v.lara_yaw = now.pose.yaw;
+    v.marks = marks;                     // (no pings: the game stands still)
+    v.bg = trml::theme().bottom;
+    trmap::paint(*now.level, v, f.pixels);
+
+    const int margin = std::max(18, f.h * 30 / 1000), small = std::max(11, f.h * 19 / 1000);
+    char other[64];
+    snprintf(other, sizeof other, tr("Level %d"), now.level->number);
+    const std::string& name = level_name(game_text, language, now.level->number);
+    draw_text(p, name.empty() ? other : name.c_str(), FACE_TITLE, std::max(18, f.h * 40 / 1000), margin, margin + f.h * 17 / 1000, ALIGN_LEFT, trml::theme().hi);
+    const double cs = std::max(14.0, f.h * 0.022), nx = f.w - margin - cs, ny = margin + cs * 1.9;
+    const uint32_t north = trml::theme().ink;
+    trmap::arrow(p.pix, p.w, p.h, nx, ny, 0, cs, (north >> 16) / 255.f, (north >> 8 & 255) / 255.f, (north & 255) / 255.f);
+    draw_text(p, "N", FACE_TEXT, small, static_cast<int>(nx), static_cast<int>(ny - cs * 1.25), ALIGN_CENTRE, trml::theme().ink);
+    std::string help;
+    const auto say = [&](const std::string& what) { help += (help.empty() ? "" : "   \xC2\xB7   ") + what; };
+    if (pad_used) {
+        for (const char* what : {tr("left stick: move"), tr("LT / RT: zoom"), "A: Lara", tr("B: close")}) say(what);
+    } else {
+        for (const char* what : {tr("drag / W A S D: move"), tr("wheel / + -: zoom"), tr("right click / Space: Lara")}) say(what);
+        say((map_key ? map_key.shown() + " / " : "") + tr("Esc: close"));
+    }
+    draw_text(p, help.c_str(), FACE_TEXT, small, f.w / 2, f.h - margin, ALIGN_CENTRE, trml::theme().muted);
+    if (marks) paint_legend(p, now.level->marks, margin);
+    return true;
+}
+
+// ---------------------------------------------------------------- the minimap
+
+bool mini_place(int w, int h, TrmlRect& r) {
+    if (!mini_on || !level::now().level) return false;
+    const int size = std::clamp(static_cast<int>(h * mini_size.get() / 100), 96, 600) & ~1, m = std::max(12, h * 25 / 1000);
+    const int c = corner.index();        // 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    r = {(c & 1) ? w - size - m : m, (c & 2) ? h - size - m : m, size, size};
+    return true;
+}
+
+bool mini_draw(const TrmlFrame& f) {
+    static uint64_t drawn = 0;
+    if (!f.fresh && f.now_ms - drawn < 30) return false;     // (the game moves 30 times a second)
+    const level::Now now = level::now();
+    if (!now.level) return false;
+    const int size = f.w;
+    const level::Pose& at = now.pose;
+    const uint32_t ms = static_cast<uint32_t>(f.now_ms);
+    const double up = turns ? at.camera : 0, blocks = mini_blocks.get();
+    const bool marks = static_cast<bool>(marks_on), ping = marks && trmap::marks_pinging(*now.level, ms);
+    static Signature sig;
+    sig.begin();
+    for (const double v : {double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
+                           double(now.version), double(marks), ping ? double(ms) : 0.0})
+        sig.add(v);
+    if (!f.fresh && !sig.changed()) return false;
+    sig.drawn();
+    drawn = f.now_ms;
+
+    static std::vector<uint32_t> north_up;
+    const int d = size + 4;
+    north_up.resize(static_cast<size_t>(d) * d);
+    trmap::View v;
+    v.cx = v.lara_x = at.x;
+    v.cz = v.lara_z = at.z;
+    v.lara_y = at.y;
+    v.ppu = size / (blocks * trmap::kSector);
+    v.w = v.h = d;
+    v.lara = true;
+    v.marker = false;
+    v.bg = trml::theme().bottom;
+    v.bg_alpha = 0.62f;
+    trmap::paint(*now.level, v, north_up.data());
+    trmap::minimap(north_up.data(), d, up, at.yaw * kTurn, size, f.pixels, trml::theme().hi);
+    if (marks) {
+        trmap::MarkView mv;
+        mv.cx = at.x;
+        mv.cz = at.z;
+        mv.ox = mv.oy = size * 0.5;
+        mv.ppu = v.ppu;
+        mv.rot = up;
+        mv.clip = size * 0.5 - 5.5;
+        mv.lara_y = at.y;
+        mv.icon = std::clamp(size * 0.032, 5.5, 11.0);
+        mv.now_ms = ms;
+        trmap::paint_marks(*now.level, mv, f.pixels, size, size);
+        // Her arrow stays on top of a marker she stands on.
+        trmap::arrow(f.pixels, size, size, size * 0.5, size * 0.5, at.yaw * kTurn - up, std::clamp(size * 0.075, 9.0, 20.0), 1.f, 0.66f, 0.20f);
+    }
+    double nx, ny;
+    trmap::minimap_north(up, size, &nx, &ny);
+    draw_text({f.pixels, size, size}, "N", FACE_TEXT, std::max(10, size * 8 / 100), static_cast<int>(size * 0.5 + nx),
+              static_cast<int>(size * 0.5 + ny), ALIGN_CENTRE, trml::theme().ink);
+    return true;
+}
+
+std::wstring dll_folder() {              // mods
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), path, MAX_PATH);
+    const std::wstring p = path;
+    return p.substr(0, p.rfind(L'\\'));
+}
+
+}  // namespace
+
+bool mod_init(trml::Mod& mod) {
+    tomb::now = &tomb::game(trml::game());
+    mod.page("Map", "The places Lara has seen");
+    const std::wstring mods = dll_folder();
+    level::init(mods + L"\\map");
+    game_text = mods.substr(0, mods.rfind(L'\\')) + L"\\TEXT";
+
+    mod.heading("Map");
+    map_key = mod.key("map_key", "Map key", 'M',
+                      {.desc = "Opens and closes the map. The game stands still while it is open."});
+    mod.button("open", "Open the map", "Open",
+               {.desc = "In a level. Handy with the controller.",
+                .pressed = [] { if (map_ready()) trml::show("map"); }});
+    reveal = mod.slider("reveal", "View range (blocks)", {1, 8, 1, 0, ""}, 3,
+                        {.desc = "How much floor around her goes on the map. Walls, high floors and low ceilings stop her view."});
+    marks_on = mod.toggle("marks", "Markers", true,
+                          {.desc = "Keyholes, puzzle slots, levers and doors, once she has seen them. What is ready to use glows."});
+
+    mod.heading("Minimap");
+    mini_on = mod.toggle("minimap", "Minimap", true);
+    mod.key("minimap_key", "Key to show or hide it", 0,
+            {.pressed = [] { mini_on.set(mini_on ? 0 : 1); }});
+    corner = mod.choice("corner", "Corner",
+                        {"Top left", "Top right",
+                         "Bottom left", "Bottom right"}, 2);
+    mini_size = mod.slider("size", "Size", {10, 40, 1, 0, "%"}, 22,
+                           {.desc = "Of the height of the game's window."});
+    mini_blocks = mod.slider("blocks", "Area shown (blocks)", {6, 40, 2, 0, ""}, 14,
+                             {.desc = "How many blocks it is across: the fewer, the larger they are."});
+    turns = mod.toggle("turns", "Turns with the camera", true,
+                       {.desc = "Off: north is always up."});
+
+    mod.screen("map", {.key = "map_key", .ready = map_ready, .draw = map_draw, .shown = map_shown});
+    mod.hud("minimap", {.place = mini_place, .draw = mini_draw});
+    mod.on_tick([](int phase) {
+        if (phase == TRML_TICK_PRE) level::tick(reveal.index() * trmap::kSector);
+    });
+    return true;
+}

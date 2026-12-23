@@ -1,0 +1,87 @@
+# TR Mod Map
+
+Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
+
+Versione 1.4.
+
+## Giochi
+
+La stessa DLL funziona con tutti e tre i giochi.
+
+| Gioco | Cartella | Stato |
+|---|---|---|
+| Tomb Raider I | `1` | funziona, provata nel gioco (build Steam 25209630) |
+| Tomb Raider II | `2` | funziona, provata nel gioco (build Steam 25209630) |
+| Tomb Raider III | `3` | funziona, provata nel gioco (build Steam 25209630) |
+
+## Installare
+
+Serve prima **TR Mod Loader 0.9.0 o successivo** (repository `tr-mod-loader`; per i primi due giochi basta la 0.7.0).
+Poi, a gioco chiuso:
+
+1. copia il contenuto di `dist\1` nella cartella `1` del gioco per Tomb Raider I, quello di `dist\2` nella `2` per il II
+   e quello di `dist\3` nella `3` per il III: `map.dll` finisce in `mods`;
+2. avvia il gioco, premi F11, apri "Loader e mod" e accendi `map.dll`;
+3. riavvia il gioco.
+
+## Usarla
+
+La mappa parte vuota: il pavimento compare man mano che Lara lo vede, e muri, piani alti e soffitti bassi le bloccano la vista.
+Le pareti sono linee chiare, i dislivelli linee scure, l'acqua è blu; i piani più lontani dal suo sono sfumati. In
+Tomb Raider III molti riquadri sono divisi in due triangoli ad altezze diverse, e la mappa li disegna così.
+
+| | Tastiera e mouse | Controller |
+|---|---|---|
+| Aprire e chiudere | M (anche Esc per chiudere) | dal menu, "Apri la mappa"; B per chiudere |
+| Spostarsi | trascinare, W A S D o frecce | levetta sinistra |
+| Zoom | rotella, + / - | LT / RT |
+| Tornare a Lara | clic destro, Spazio | A |
+
+Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azzurro e arancione nel III. Mentre la mappa è
+aperta il livello resta fermo. La minimappa sta in un angolo durante il gioco e sparisce con i menu e in modalità foto.
+Serrature, incastri, leve e porte compaiono dopo che Lara li ha visti: ciò che si può usare è evidenziato, anche con una freccia sul bordo della minimappa se è lontano.
+
+Tasti, angolo, dimensione, area mostrata e distanza di vista si cambiano nella pagina "Mappa" del menu; senza menu, in
+`mods\map.ini`. Ciò che è stato visto resta in `mods\map`, un file per livello; un livello ricominciato dall'inizio riparte
+vuoto, un salvataggio caricato no.
+
+## Lingue
+
+È tradotta nelle 20 lingue del gioco e segue quella scelta lì, anche se la cambi mentre giochi. I nomi dei livelli sono quelli
+ufficiali, letti dai file del gioco. I testi sono in `lang\`, un file per lingua con righe `inglese = traduzione`, e finiscono
+nella DLL quando la compili. Le traduzioni non sono ancora state rilette da chi parla quelle lingue.
+
+## Compilare
+
+Serve solo PowerShell 7.
+
+    .\build.ps1          # crea map.dll in dist\1\mods, dist\2\mods e dist\3\mods
+    .\build.ps1 -Test    # la crea ed esegue le prove
+
+Il compilatore è quello di `tr-mod-loader`, se quella repository è nella cartella accanto e l'ha già scaricato; altrimenti
+viene scaricato in `.toolchain\` (circa 180 MB, 700 su disco). Non installa nulla: per toglierlo basta cancellare la cartella.
+
+Le prove lavorano su copie in `build\run-...`; la cartella del gioco viene solo letta. Se il gioco c'è, la mappa viene provata
+su due livelli veri di ogni gioco (le immagini finiscono in `build\run-...\map-1-LEVEL1`, `map-2-WALL`,
+`map-3-JUNGLE`...) e i pavimenti di tutti i livelli vengono confrontati con quelli che calcola il gioco.
+Se c'è anche il loader compilato, la mod viene caricata lì dentro. Quello che manca viene saltato.
+
+In `dist` c'è una cartella per gioco, come nel gioco. Oggi la DLL è la stessa nelle tre: riconosce da sola in quale gioco si
+trova. Se un giorno servisse una versione dedicata a uno solo, il suo posto c'è già.
+
+`sdk\` è una copia di quella del loader, così la mod si compila da sola. Per aggiornarla, con le due repository affiancate:
+`.\tools\update-sdk.ps1`. Una mod compilata con un SDK più nuovo del loader installato non parte, e il menu lo dice.
+
+## Cartelle
+
+| | |
+|---|---|
+| `src` | la mod; gli indirizzi dei giochi sono in `games.h` |
+| `lang` | le traduzioni |
+| `sdk` | l'interfaccia con il loader |
+| `tests` | le prove |
+| `tools` | il compilatore, il controllo delle traduzioni, `update-sdk.ps1` |
+
+## Licenza
+
+MIT. La mappa e gli indirizzi del gioco derivano da Tomb Raider Remastered Remastered di linerec (MIT).
