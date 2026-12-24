@@ -1,8 +1,9 @@
-// The level as the map knows it: read from the game, filled in as she walks, kept in a file per level.
+// The level as the map knows it: read from the game, filled in as she walks, kept with every saved game.
 #pragma once
 #include <memory>
 #include <string>
 
+#include "../sdk/trml.hpp"
 #include "map_core.h"
 
 namespace level {
@@ -19,6 +20,9 @@ struct Now {
 };
 
 void init(const std::wstring& folder);   // where the files go
+// From now on the map is saved when the game is, and loading a save brings back the map as it was then. If that cannot be (another
+// mod was at the game's function first), there is one file a level, whatever is loaded.
+void follow_saves(trml::Mod& mod);
 void tick(int radius);                   // the game's thread, every tick; radius: how far she sees, in world units
 void save_soon();                        // at the next tick, if there is anything new. Any thread.
 Now now();                               // any thread

@@ -50,7 +50,8 @@ struct Room {
 
 // Markers: the things she works with to get on (keyholes, puzzle slots, levers) and the doors they open, shown once she
 // has seen where they are, with how they stand now.
-using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch;
+using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch, tomb::kMarkItem;
+using tomb::kItemKey, tomb::kItemPiece, tomb::kItemMedipack, tomb::kItemWeapon, tomb::kItemAmmo, tomb::kItemFlares, tomb::kItemSecret;
 // What opens a door or a hatch, from the level's triggers: the strongest of those that work on it. kLockNone: nothing
 // does (scenery, or open from the start); kLockWalk: walking up to it (or past a spot); kLockOther: something else
 // (a pushed block, a pickup, an enemy killed...).
@@ -60,7 +61,7 @@ struct Mark {
     int item = -1;
     int16_t object = -1;        // as read with the level (a puzzle hole becomes another object once it is filled)
     uint8_t kind = 0;
-    uint8_t sub = 0;            // keyholes / puzzle slots: which key / puzzle item (0..3); levers: 1 = under water
+    uint8_t sub = 0;            // keyholes / puzzle slots: which key / puzzle item (0..3); levers: 1 = under water; items: an ItemSort
     int x = 0, y = 0, z = 0;    // world; y grows downward
     int room = -1;
     int yaw = 0;                // 65536 = 360 degrees, 0 = facing +z
@@ -119,7 +120,10 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
 // floor data `fd` what opens each door and hatch. found / used of a marker for the same item already in out->marks are
 // kept. The live state (done, have, hidden, start_state) is the caller's.
 void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
-// Marks every marker next to explored floor of about its height as found (`now_ms`: the clock, for the ping; 0 = no
+// Reads what lies about to be picked up into out->marks, after the others: what is in the rooms' item lists now, so what she has
+// picked up is gone, and what an enemy has dropped is there. found is kept. True when anything is different.
+bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out);
+// Marks every marker next to explored floor of about its height (an item: on it) as found (`now_ms`: the clock, for the ping; 0 = no
 // ping). Returns how many were new.
 int find_marks(Level& L, uint32_t now_ms);
 
@@ -143,6 +147,7 @@ struct View {
     int lara_x = 0, lara_y = 0, lara_z = 0;
     int lara_yaw = 0;            // 65536 = 360 degrees; 0 = +z (up on the map), 0x4000 = +x (right)
     bool marks = false;          // draw the markers (under her marker)
+    bool items = false;          // and what lies about
     uint32_t now_ms = 0;         // the clock, for the ping of a marker just found
 };
 // Draws the map into pix (w x h premultiplied BGRA, top-down), background included: north (+z) up, east (+x) right.
@@ -156,12 +161,13 @@ struct MarkView {
     int lara_y = 0;              // markers on other storeys are faded
     double icon = 9.0;           // icon radius, pixels
     uint32_t now_ms = 0;
+    bool marks = true, items = true;   // which of them: what lies about, and all the others
 };
 void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h);
 // One marker's icon at (cx, cy), radius s pixels (the big map's key uses it too).
 void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, const Mark& m, float alpha = 1.f);
 // True while some marker's ping is still going (`now_ms`): the minimap keeps drawing until it ends.
-bool marks_pinging(const Level& L, uint32_t now_ms);
+bool marks_pinging(const Level& L, uint32_t now_ms, bool marks = true, bool items = true);
 // Lara's arrow with its glow (the minimap draws it again over the markers).
 void lara_arrow(uint32_t* pix, int w, int h, double cx, double cy, double yaw, double size);
 // The minimap: `src`, a d x d picture from paint() (north up, her in the middle, d >= size), turned so that the world

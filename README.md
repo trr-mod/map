@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.4.
+Versione 1.5.
 
 ## Giochi
 
@@ -43,9 +43,25 @@ Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azz
 aperta il livello resta fermo. La minimappa sta in un angolo durante il gioco e sparisce con i menu e in modalità foto.
 Serrature, incastri, leve e porte compaiono dopo che Lara li ha visti: ciò che si può usare è evidenziato, anche con una freccia sul bordo della minimappa se è lontano.
 
+Gli oggetti che Lara ha visto e non ha ancora raccolto hanno un simbolo quadrato: chiavi, pezzi, armi, medikit, munizioni, torce e i
+draghi del II. Spariscono quando li raccoglie, e compaiono anche quelli lasciati dai nemici. Si spengono con "Oggetti".
+
 Tasti, angolo, dimensione, area mostrata e distanza di vista si cambiano nella pagina "Mappa" del menu; senza menu, in
-`mods\map.ini`. Ciò che è stato visto resta in `mods\map`, un file per livello; un livello ricominciato dall'inizio riparte
-vuoto, un salvataggio caricato no.
+`mods\map.ini`.
+
+## La mappa e i salvataggi
+
+La mappa si salva insieme alla partita. Se carichi un salvataggio, anche dopo la morte di Lara, torna com'era in quel momento, leve
+comprese; ciò che hai visto dopo l'ultimo salvataggio si perde, come il resto. Una nuova partita o un livello ricominciato partono
+vuoti e non toccano le mappe degli altri salvataggi.
+
+I salvataggi del gioco vengono solo letti: la mod non li apre e non li cambia mai. Le mappe sono file suoi in `mods\map`, uno per
+salvataggio. Se un salvataggio non c'è più (di solito perché ne hai fatto un altro sopra), la sua mappa viene messa da parte e
+cancellata dopo una settimana; se nel frattempo ricompare, torna anche la mappa. La pulizia si fa al primo livello di ogni avvio e dopo
+ogni salvataggio.
+
+I salvataggi fatti prima della 1.5 non hanno una mappa propria: usano quella che la versione precedente teneva per il livello, se
+c'è, e ne avranno una dal salvataggio successivo.
 
 ## Lingue
 

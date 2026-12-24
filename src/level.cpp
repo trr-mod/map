@@ -11,7 +11,7 @@
 #include <cstdlib>
 #include <vector>
 
-#include "../sdk/trml.hpp"
+#include "saves.h"
 
 namespace level {
 
@@ -32,6 +32,10 @@ Now g_now;
 trmap::Level g_level;                    // no rooms: this one could not be read
 const uint8_t* g_rooms = nullptr;
 int g_room_count = -1, g_number = -999, g_flip = -1, g_timer = -1;
+bool g_tied = false;                     // the map goes with the saved games: the files of the levels are only read
+int g_save = 0;                          // the number of the save she plays from, or made last
+bool g_tidied = false;
+int (*g_save_game)(int slot) = nullptr;  // the game's
 Pose g_at;                               // where she was when she last looked round
 int g_at_room = -1;
 bool g_look = true, g_dirty = false;
@@ -62,13 +66,10 @@ std::wstring file_path(const trmap::Level& l) {
     return g_folder + b;
 }
 
-void save() {
-    g_dirty = false;
-    g_save_ticks = 0;
-    if (g_level.rooms.empty()) return;
+void write(const std::wstring& path, const trmap::Level& l) {
     static bool told = false;
-    const std::vector<uint8_t> data = trmap::save_seen(g_level);
-    const std::wstring path = file_path(g_level), tmp = path + L".tmp";
+    const std::vector<uint8_t> data = trmap::save_seen(l);
+    const std::wstring tmp = path + L".tmp";
     CreateDirectoryW(g_folder.c_str(), nullptr);
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD wrote = 0;
@@ -82,8 +83,13 @@ void save() {
     told |= !ok;
 }
 
-bool load(trmap::Level& l) {
-    const std::wstring path = file_path(l);
+void save() {
+    g_dirty = false;
+    g_save_ticks = 0;
+    if (!g_tied && !g_level.rooms.empty()) write(file_path(g_level), g_level);
+}
+
+bool load(const std::wstring& path, trmap::Level& l) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size = {};
@@ -116,6 +122,7 @@ bool update_marks(trmap::Level& l) {
     if (!items) return false;
     bool changed = false;
     for (trmap::Mark& m : l.marks) {
+        if (m.kind == trmap::kMarkItem) continue;     // (read_items)
         const uint8_t* it = items + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE;
         const auto object = rd<int16_t>(it, tomb::ITEM_OBJECT), state = rd<int16_t>(it, tomb::ITEM_STATE);
         const int status = rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK;
@@ -149,6 +156,58 @@ bool update_marks(trmap::Level& l) {
     return changed;
 }
 
+// ---- the saved games ----
+
+int save_number() { return game<int32_t>(tomb::now->save_data + tomb::SAVE_NUMBER); }
+
+// What the map was when the save was made that has just been loaded. A save from before the mod did that, or from another PC, has no
+// map: then what the level's file has, if there is one. Says where it is from; null: from nowhere.
+const char* restore(trmap::Level& l, int timer) {
+    if (g_tied) {
+        const std::wstring path = saves::find(g_folder, {save_number(), timer});
+        if (!path.empty() && load(path, l)) return "from its saved game";
+    }
+    return load(file_path(l), l) ? "from its file" : nullptr;
+}
+
+// Puts aside the maps of the saves that are no more. The game has all its saves in memory; they are only looked at.
+void tidy() {
+    const auto* host = game<const uint8_t*>(tomb::now->host);
+    const auto slot = host ? rd<const uint8_t* (*)(int)>(host, tomb::HOST_READ_SLOT) : nullptr;
+    if (!slot) return;
+    std::vector<saves::Id> there;
+    for (int i = 0; i < tomb::SAVE_SLOTS; ++i) {
+        const uint8_t* s = slot(i);
+        if (s && rd<int32_t>(s, tomb::SAVE_USED))
+            there.push_back({rd<int32_t>(s, tomb::SAVE_NUMBER), rd<int32_t>(s, tomb::now->level_timer - tomb::now->save_data)});
+    }
+    saves::tidy(g_folder, there, saves::today());
+}
+
+// The game has just saved: so does the map. (A save made as a level begins has nothing to keep: it starts empty.)
+void saved(bool well) {
+    const int timer = game<int32_t>(tomb::now->level_timer);
+    g_save = save_number();
+    if (!well) return;
+    if (timer >= kFreshTicks && !g_level.rooms.empty() && game<int32_t>(tomb::now->level_number) == g_number &&
+        game<const uint8_t*>(tomb::now->rooms) == g_rooms) {
+        trmap::Level l = g_level;
+        update_marks(l);                 // (they are up to a third of a second old)
+        write(saves::path(g_folder, {g_save, timer}), l);
+    }
+    tidy();
+}
+
+// Runs instead of the game's function, and is that one: the map only comes after it, whatever happens to the map.
+int save_game(int slot) {
+    const int well = g_save_game(slot);
+    try {
+        saved(well != 0);
+    } catch (...) {
+    }
+    return well;
+}
+
 }  // namespace
 
 int (*carried)(int) = [](int object) {
@@ -157,6 +216,12 @@ int (*carried)(int) = [](int object) {
 
 void init(const std::wstring& folder) { g_folder = folder; }
 void save_soon() { g_save_asked = true; }
+
+void follow_saves(trml::Mod& mod) {
+    const uint8_t* b = tomb::SAVE_GAME_BYTES;
+    g_tied = mod.hook(tomb::now->save_game, {b[0], b[1], b[2], b[3], b[4]}, save_game, &g_save_game);
+    if (!g_tied) trml::log("the map does not go with the saved games: one file a level");
+}
 
 Now now() {
     AcquireSRWLockShared(&g_lock);
@@ -173,8 +238,14 @@ void tick(int radius) {
     const int count = game<int16_t>(tomb::now->room_count), number = game<int32_t>(tomb::now->level_number);
     const int timer = game<int32_t>(tomb::now->level_timer), flip = game<int32_t>(tomb::now->flip_status);
     bool changed = false;
+    if (g_tied && !g_tidied) {
+        g_tidied = true;
+        tidy();
+    }
+    // A save of the same level loaded: another number than the last one, or (she died) the clock goes back.
+    const bool reloaded = g_tied && timer >= kFreshTicks && (save_number() != g_save || timer < g_timer);
 
-    if (rooms != g_rooms || count != g_room_count || number != g_number) {
+    if (rooms != g_rooms || count != g_room_count || number != g_number || reloaded) {
         if (g_dirty) save();
         g_rooms = rooms;
         g_room_count = count;
@@ -184,10 +255,12 @@ void tick(int radius) {
         if (trmap::read_rooms(rooms, count, floor_data, &l)) {
             l.hash = trmap::level_hash(l);
             trmap::read_marks(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
-            const bool fresh = timer < kFreshTicks, loaded = !fresh && load(l);
-            if (loaded) trmap::find_marks(l, 0);
+            trmap::read_items(rooms, count, game<const uint8_t*>(tomb::now->items), &l);
+            const bool fresh = timer < kFreshTicks;
+            const char* const from = fresh ? nullptr : restore(l, timer);
+            if (from) trmap::find_marks(l, 0);
             trml::log("level %d: %d rooms, %zu markers; %s, %d sectors seen", number, count, l.marks.size(),
-                      fresh ? "from its beginning" : loaded ? "from its file" : "no file yet", trmap::count_seen(l));
+                      fresh ? "from its beginning" : from ? from : "no file yet", trmap::count_seen(l));
             g_level = std::move(l);
             update_marks(g_level);
             if (fresh) save();           // (an older game's file must not come back with a save of this one)
@@ -213,6 +286,7 @@ void tick(int radius) {
     }
     g_timer = timer;
     g_flip = flip;
+    if (g_tied) g_save = save_number();
 
     Pose p;
     p.x = rd<int32_t>(lara, tomb::ITEM_POS_X);
@@ -237,6 +311,10 @@ void tick(int radius) {
     if (++g_marks_ticks >= kMarksTicks) {
         g_marks_ticks = 0;
         changed |= update_marks(g_level);
+        if (!g_level.rooms.empty() && trmap::read_items(rooms, count, game<const uint8_t*>(tomb::now->items), &g_level)) {
+            trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u);   // (an enemy has dropped it)
+            changed = true;
+        }
     }
     publish(p, changed);
     const bool asked = g_save_asked.exchange(false);

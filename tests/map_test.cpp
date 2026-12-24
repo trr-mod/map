@@ -1,6 +1,7 @@
 // The map mod, for each game: map_test <the game: 1, 2, 3>. With nothing more: map_core.cpp on hand-made rooms, then the whole
 // mod, through the two functions the loader calls, with a game's memory and a loader of our own.
 //   <level file> <number>: the mod in that level, with pictures.   texts <the game's folder TEXT>: the levels' names.
+//   saves: the map with a game that saves and loads.
 //   floors <the game's DLL> <level files>: where things are, asked to the mod and to the game's own functions.
 // The hand-made rooms and their checks are from Tomb Raider Remastered Remastered (test/map_test.cpp; linerec, MIT).
 // The level, in sectors (1024 units):
@@ -31,6 +32,7 @@ using std::min;
 
 #include "../src/level.h"
 #include "../src/names.h"
+#include "../src/saves.h"
 #include "../src/text.h"
 #include "../sdk/trml.h"
 #include "check.h"
@@ -320,6 +322,9 @@ static const char* said(const char* english) {
 static std::string g_shown_by_mod;
 static int g_keys = 0;
 static int g_timer = 0;
+static bool g_hooks = false;                            // may the mod have the game's function?
+static int (*g_save_hook)(int) = nullptr;               // what it put there
+static int game_saves(int slot);
 
 extern "C" const TrmlModInfo* trml_mod_info(void);
 extern "C" int trml_mod_init(const TrmlHost*, TrmlMod*);
@@ -349,7 +354,13 @@ static const TrmlHost kHost = {
         else snprintf(out, n, "%g", r.value);
         return 1;
     },
-    [](TrmlMod*, uint32_t, const uint8_t*, int32_t, const void*, void**) { return 0; },
+    [](TrmlMod*, uint32_t rva, const uint8_t* expect, int32_t size, const void* fn, void** original) {
+        CHECK(rva == tomb::now->save_game && size == 5 && !memcmp(expect, tomb::SAVE_GAME_BYTES, 5));
+        if (!g_hooks) return 0;
+        g_save_hook = reinterpret_cast<int (*)(int)>(const_cast<void*>(fn));
+        *original = reinterpret_cast<void*>(game_saves);
+        return 1;
+    },
     [](TrmlMod*, const char* en) { return said(en); }};
 
 static uint8_t g_lara[tomb::ITEM_STRIDE];
@@ -623,6 +634,249 @@ static void mod_tests() {
     check(g_shown_by_mod == "map", "the button of the page opens the map");
 }
 
+// What lies about, in room 0: 0 a key and 1 a medipack where she starts (1, 1); 2 a weapon at (3, 6), behind the raised blocks and
+// not seen from there; 3 ammo an enemy carries (in no room's list); 4 a medipack in the unused half of the flip map.
+static int16_t item_of(int sort) {
+    for (const tomb::Marked& m : tomb::now->marked)
+        if (m.kind == trmap::kMarkItem && m.sub == sort) return m.first;
+    return -1;
+}
+static void items_tests() {
+    build_level();
+    static std::vector<uint8_t> items(8 * tomb::ITEM_STRIDE, 0);
+    const auto item = [&](int i) { return items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE; };
+    const auto lay = [&](int i, int object, int room, int xi, int zi, int next) {
+        put<int16_t>(item(i), tomb::ITEM_OBJECT, static_cast<int16_t>(object));
+        put<int16_t>(item(i), tomb::ITEM_ROOM, static_cast<int16_t>(room));
+        put<int32_t>(item(i), tomb::ITEM_POS_X, wx(room, xi));
+        put<int32_t>(item(i), tomb::ITEM_POS_Z, wz(zi));
+        put<int16_t>(item(i), tomb::ITEM_NEXT_ITEM, static_cast<int16_t>(next));
+    };
+    const auto list = [](int room, int first) { put<int16_t>(g_rooms + room * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(first)); };
+    lay(0, item_of(trmap::kItemKey), 0, 1, 1, 1);
+    lay(1, item_of(trmap::kItemMedipack), 0, 1, 1, 2);
+    lay(2, item_of(trmap::kItemWeapon), 0, 3, 6 - 1, -1);
+    lay(3, item_of(trmap::kItemAmmo), 0, 1, 1, -1);
+    lay(4, item_of(trmap::kItemMedipack), 3, 1, 1, -1);
+    list(0, 0);
+    list(1, -1);
+    list(2, -1);
+    list(3, 4);
+    game_memory(g_rooms, 4, g_fd, items.data());
+    const auto mark = [&](int i) {
+        for (const trmap::Mark& m : view().marks)
+            if (m.item == i) return m;
+        return trmap::Mark();
+    };
+    put<int32_t>(g_base, tomb::now->level_number, 4);
+    g_timer = 0;
+    stand(0, wx(0, 1), 0, wz(1));
+    ticks();
+    check(view().marks.size() == 3, "three things lie about; not what an enemy has, nor what is in the unused half of a flip map");
+    check(trmap::mark_shown(mark(0)) && trmap::mark_shown(mark(1)) && mark(0).sub == trmap::kItemKey && mark(1).sub == trmap::kItemMedipack, "the two before her are shown");
+    check(mark(2).item == 2 && !trmap::mark_shown(mark(2)), "the one she has not seen is not");
+
+    Shown big("map");
+    big.v.shown(big.v.user, 1);
+    big.draw(640, 360, 1000);
+    const auto with = big.pix;
+    g_rows.at("items").value = 0;
+    check(big.draw(640, 360, 1016) && big.pix != with, "switched off: the map is drawn again, without them");
+    const auto without = big.pix;
+    g_rows.at("marks").value = 0;
+    big.draw(640, 360, 1032);
+    check(big.pix == without, "(there are no other markers here)");
+    g_rows.at("items").value = 1;
+    check(big.draw(640, 360, 1048) && big.pix == with, "on again, also without the other markers");
+    g_rows.at("marks").value = 1;
+
+    list(0, 1);                                         // as the game does when she picks the key up
+    put<int16_t>(item(0), tomb::ITEM_NEXT_ITEM, -1);
+    put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_MASK);
+    ticks(10);
+    check(mark(0).item == -1 && trmap::mark_shown(mark(1)), "picked up: gone from the map, the other one stays");
+    put<uint16_t>(item(1), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_MASK);
+    ticks(10);
+    check(mark(1).item == -1, "invisible but still in the list: gone too");
+    put<int16_t>(item(2), tomb::ITEM_NEXT_ITEM, 3);
+    ticks(10);
+    check(trmap::mark_shown(mark(3)) && mark(3).found_ms != 0 && !trmap::mark_shown(mark(2)), "an enemy drops something where she has been: there it is");
+    const unsigned version = level::now().version;
+    ticks(30);
+    check(level::now().version == version, "nothing new: nothing to draw");
+    for (int s = 0; s <= trmap::kItemSecret; ++s) {
+        const int o = item_of(s);
+        int sub = -1;
+        if (o >= 0) check(trmap::mark_kind(o, &sub) == trmap::kMarkItem && sub == s, "each sort is known by its objects");
+    }
+}
+
+// ---- the map and the saved games ----
+// A game of our own that saves: save_data as the game has it, 32 slots, and a function that fills one as the game's does.
+
+constexpr size_t kSlot = 0x6800;
+static std::vector<uint8_t> g_slots(tomb::SAVE_SLOTS * kSlot, 0);
+static int g_next_save = 1;
+static bool g_save_fails = false;
+static std::vector<uint8_t> g_written;                  // save_data as the game's function left it
+
+static int game_saves(int slot) {
+    uint8_t* data = g_base + tomb::now->save_data;
+    put<int32_t>(data, tomb::SAVE_USED, 1);
+    put<int32_t>(data, tomb::SAVE_NUMBER, g_next_save);
+    g_written.assign(data, data + kSlot);
+    if (g_save_fails) return 0;
+    memcpy(g_slots.data() + slot * kSlot, data, kSlot);
+    ++g_next_save;
+    return 1;
+}
+
+static bool there(const std::wstring& file) { return GetFileAttributesW((L"files\\" + file).c_str()) != INVALID_FILE_ATTRIBUTES; }
+static int files_like(const wchar_t* what) {
+    WIN32_FIND_DATAW d;
+    const HANDLE h = FindFirstFileW((std::wstring(L"files\\") + what).c_str(), &d);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int n = 1;
+    while (FindNextFileW(h, &d)) ++n;
+    FindClose(h);
+    return n;
+}
+
+static void saves_tests() {
+    CHECK(g_save_hook != nullptr);
+    if (!g_save_hook) return;
+    static uint8_t host[0x400] = {};                    // the exe's table
+    put<const uint8_t* (*)(int)>(host, tomb::HOST_READ_SLOT, [](int i) -> const uint8_t* { return g_slots.data() + i * kSlot; });
+    put<uint8_t*>(g_base, tomb::now->host, host);
+    build_level();
+    static std::vector<uint8_t> items(8 * tomb::ITEM_STRIDE, 0), anims(16 * tomb::ANIM_STRIDE, 0);
+    for (int i = 0; i < 4; ++i) put<int16_t>(g_rooms + i * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, -1);
+    const int16_t lever = first_of(trmap::kMarkLever);  // one lever, in room 0 beside where she starts
+    put<int16_t>(g_rooms, tomb::ROOM_ITEM_LIST, 0);
+    put<int16_t>(items.data(), tomb::ITEM_OBJECT, lever);
+    put<int32_t>(items.data(), tomb::ITEM_POS_X, wx(0, 1));
+    put<int32_t>(items.data(), tomb::ITEM_POS_Z, wz(1));
+    put<int16_t>(items.data(), tomb::ITEM_STATE, 1);
+    put<int16_t>(items.data(), tomb::ITEM_NEXT_ITEM, -1);
+    put<int16_t>(anims.data() + 7 * tomb::ANIM_STRIDE, tomb::ANIM_STATE, 1);
+    put(g_base, tomb::now->anims, anims.data());
+    put<int16_t>(g_base + tomb::now->objects + lever * tomb::OBJECT_STRIDE, tomb::OBJECT_ANIM_INDEX, 7);
+    game_memory(g_rooms, 4, g_fd, items.data());
+
+    const auto start = [] { stand(0, wx(0, 1), 0, wz(1)); };
+    const auto walk = [] { stand(0, wx(0, 5), 0, wz(3)); };
+    const auto count = [] { return trmap::count_seen(view()); };
+    const auto used = [] { const auto v = view(); return v.marks.size() == 1 && v.marks[0].used; };
+    const auto pull = [&](int state) { put<int16_t>(items.data(), tomb::ITEM_STATE, static_cast<int16_t>(state)); };
+    const auto save = [](int slot) { return g_save_hook(slot); };
+    const auto file = [](int slot) {
+        int32_t number, timer;
+        memcpy(&number, g_slots.data() + slot * kSlot + tomb::SAVE_NUMBER, 4);
+        memcpy(&timer, g_slots.data() + slot * kSlot + tomb::now->level_timer - tomb::now->save_data, 4);
+        return L"save_" + std::to_wstring(number) + L"_" + std::to_wstring(timer) + L".map";
+    };
+    // As the game loads: the slot back in its place, the clock with it.
+    const auto load = [&](int slot, int level, int late = 0) {
+        memcpy(g_base + tomb::now->save_data, g_slots.data() + slot * kSlot, kSlot);
+        memcpy(&g_timer, g_base + tomb::now->level_timer, 4);
+        g_timer += late;
+        put<int32_t>(g_base, tomb::now->level_number, level);
+        pull(1);
+        start();
+        ticks();
+    };
+
+    // The first game.
+    put<int32_t>(g_base, tomb::now->level_number, 1);
+    start();
+    ticks();
+    const int at_start = count();
+    ticks(100);
+    check(save(0) == 1 && there(file(0)), "saved: a map beside it");
+    check(!memcmp(g_base + tomb::now->save_data, g_written.data(), kSlot), "what the game saves is as it left it, byte for byte");
+    walk();
+    pull(0);
+    ticks(40);
+    const int walked = count();
+    check(walked > at_start && used(), "she goes on and pulls the lever");
+    check(save(1) == 1 && there(file(1)) && files_like(L"save_*.map") == 2, "a second save, a second map");
+    check(files_like(L"L01_*") == 0, "no file of the level itself");
+    const std::vector<uint8_t> slots = g_slots;
+
+    load(0, 1);
+    check(count() == at_start && !used(), "the older save: the map as it was then, the lever not pulled");
+    load(1, 1);
+    check(count() == walked && used(), "the newer one: all of it is back");
+    load(1, 1, 1);
+    check(count() == walked, "also when the clock has gone on by a tick");
+    load(0, 1);
+    walk();
+    ticks(20);
+    check(count() == walked, "from the older one she sees more...");
+    load(0, 1);
+    check(count() == at_start, "...dies, and loads it again: as in the save");
+    g_save_fails = true;
+    check(save(2) == 0 && files_like(L"save_*.map") == 2, "the game could not save: no map");
+    g_save_fails = false;
+    ticks(3);
+    check(count() == at_start, "and the map stays");
+
+    // Another game: empty, and it takes nothing from the first.
+    g_timer = 0;
+    start();
+    ticks(50);
+    check(count() == at_start && !used(), "a new game: an empty map");
+    check(save(2) == 1, "saved in a slot of its own");
+    load(1, 1);
+    check(count() == walked && used(), "the first game's save still has its own");
+    g_timer = 0;
+    put<int32_t>(g_base, tomb::now->level_number, 2);
+    ticks();
+    check(save(3) == 1 && !there(file(3)), "a save made as a level begins has no map");
+    load(1, 1);
+    check(count() == walked, "back from another level");
+    check(!memcmp(g_slots.data(), slots.data(), 2 * kSlot), "the slots of the first two are as they were");
+
+    // A save without a map: what the level's file of an older version has, and that file is not changed.
+    const std::wstring older = L"files\\L01_" + [&] { wchar_t b[16]; swprintf(b, 16, L"%08X", view().hash); return std::wstring(b); }() + L".map";
+    CHECK(CopyFileW((L"files\\" + file(1)).c_str(), older.c_str(), TRUE));
+    CHECK(DeleteFileW((L"files\\" + file(0)).c_str()));
+    load(0, 1);
+    check(count() == walked, "no map of its own: the level's file");
+    CHECK(DeleteFileW(older.c_str()));
+    ticks(2);
+    load(0, 1);
+    check(count() == at_start, "none of that either: only what she sees now");
+
+    // Saved over.
+    const std::wstring gone = file(1);
+    walk();
+    ticks(10);
+    check(save(1) == 1 && there(file(1)) && !there(gone) && files_like((gone + L".*").c_str()) == 1, "saved over: the old map is put aside");
+
+    // Putting aside, by the day.
+    wchar_t dir[MAX_PATH];
+    GetFullPathNameW(L"tidy", MAX_PATH, dir, nullptr);
+    CreateDirectoryW(dir, nullptr);
+    const std::wstring d = dir;
+    const auto exists = [](const std::wstring& f) { return GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    const std::wstring one = saves::path(d, {1, 500}), two = saves::path(d, {2, 900}), other = d + L"\\L01_0000ABCD.map", odd = d + L"\\save_2_900.map.txt";
+    for (const auto& f : {one, two, other, odd}) CloseHandle(CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+    saves::tidy(d, {}, 100);
+    check(exists(one) && exists(two), "no save at all: nothing is touched");
+    saves::tidy(d, {{1, 500}, {2, 901}}, 100);
+    check(exists(one) && !exists(two) && exists(two + L".100"), "the number alone is not enough: put aside");
+    check(saves::find(d, {2, 900}).empty() && saves::find(d, {1, 510}) == one && saves::find(d, {1, 499}).empty() && saves::find(d, {1, 531}).empty(), "found by its number and its clock");
+    saves::tidy(d, {{1, 500}, {2, 900}}, 106);
+    check(exists(two) && !exists(two + L".100"), "its save is back: so is the map");
+    saves::tidy(d, {{1, 500}}, 200);
+    saves::tidy(d, {{1, 500}}, 206);
+    check(exists(two + L".200"), "six days: still there");
+    saves::tidy(d, {{1, 500}}, 207);
+    check(!exists(two + L".200") && exists(one), "a week: deleted");
+    check(exists(other) && exists(odd), "files of another name are left alone");
+}
+
 // ---- the mod in a real level ----
 
 static void write_png(const char* name, const std::vector<uint32_t>& pix, int w, int h) {
@@ -799,8 +1053,15 @@ int main(int argc, char** argv) {
         real_level(argv[2], atoi(argv[3]));
         return finish();
     }
+    if (argc == 3 && !strcmp(argv[2], "saves")) {
+        g_hooks = true;
+        start_mod();
+        saves_tests();
+        return finish();
+    }
     core_tests();
     start_mod();
     mod_tests();
+    items_tests();
     return finish();
 }

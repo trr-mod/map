@@ -43,6 +43,7 @@ foreach ($n in 1, 2, 3) {
     Copy-Item build\tests\map_test.exe "$scratch\game$n\mods"
     $exe = "$scratch\game$n\mods\map_test.exe"
     $runs += , @("map-$n", $exe, @("$n"))
+    $runs += , @("saves-$n", $exe, @("$n", 'saves'))
     if (Test-Path "$Game\$n\TEXT") {
         Copy-Item "$Game\$n\TEXT" "$scratch\game$n\TEXT" -Recurse
         $runs += , @("texts-$n", $exe, @("$n", 'texts', "..\game$n\TEXT"))

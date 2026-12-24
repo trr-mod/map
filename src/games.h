@@ -47,14 +47,22 @@ constexpr uint32_t OBJECT_ANIM_INDEX = 0x48;      // int16
 constexpr uint32_t ANIM_STRIDE       = 0x28;
 constexpr uint32_t ANIM_STATE        = 0x0A;      // int16
 constexpr int16_t  DOOR_STATE_OPEN   = 1;
+// The saved games. They are only ever read.
+constexpr uint8_t  SAVE_GAME_BYTES[5] = {0x48, 0x89, 0x5C, 0x24, 0x10};   // how save_game begins, in each
+constexpr uint32_t SAVE_USED      = 0x00;         // int32: 0 = an empty slot
+constexpr uint32_t SAVE_NUMBER    = 0x08;         // int32: the game counts its saves
+constexpr int      SAVE_SLOTS     = 32;
+constexpr uint32_t HOST_READ_SLOT = 0xE0;         // const uint8_t* (int slot): one of this game's, laid out like save_data
 
 // What the map marks.
-enum MarkKind : uint8_t { kMarkKeyhole = 1, kMarkPuzzle = 2, kMarkLever = 3, kMarkDoor = 4, kMarkHatch = 5 };
+enum MarkKind : uint8_t { kMarkKeyhole = 1, kMarkPuzzle = 2, kMarkLever = 3, kMarkDoor = 4, kMarkHatch = 5, kMarkItem = 6 };
+// What lies about to be picked up (kMarkItem), by what it is for. Not the crystals that save the game.
+enum ItemSort : uint8_t { kItemKey = 0, kItemPiece = 1, kItemMedipack = 2, kItemWeapon = 3, kItemAmmo = 4, kItemFlares = 5, kItemSecret = 6 };
 struct Marked {
     int16_t first, count;          // the objects first, first + 1...
     uint8_t kind;
     uint8_t sub;                   // keyholes, puzzle slots: which key or piece fits the first (0..3), the next one the
-};                                 // next; levers: 1 = under water
+};                                 // next; levers: 1 = under water; items: an ItemSort
 
 struct Game {
     uint32_t bit;                  // TRML_GAME_TR1...
@@ -73,40 +81,49 @@ struct Game {
     uint32_t inv_request;          // int (int object): how many of it she carries
     uint32_t get_floor;            // SECTOR* (int x, int y, int z, int16* room): only the tests compare themselves with
     uint32_t get_height;           // int (SECTOR*, int x, int y, int z): these two
+    uint32_t save_game;            // int (int slot): 1 = saved. Every save goes through it
+    uint32_t save_data;            // what it saves, SAVE_...; loading a save puts it all back here, level_timer too
+    uint32_t host;                 // the exe's table of functions, HOST_...
     bool triangles;                // a floor or ceiling can be two triangles, and GetFloor goes by its lowest or highest corner
     int object_count;
     int16_t key1, puzzle1;         // what she carries: four of each
     int16_t puzzle_hole1, puzzle_done1;   // the four slots, and what they become once filled
     int16_t gong;                  // a keyhole of sorts: nothing in it says that it has been struck; 0 = the game has none
-    Marked marked[12];
+    Marked marked[24];
     const char* level_names[28];   // in the game's TEXT\<language>\STRINGS.TXT, by level number
 };
 
 inline constexpr Game TR1 = {
     TRML_GAME_TR1, 0x33EA90, 0x105AB8, 0x4F4BD0, 0x420C30, 0x420D68, 0x420A60, 0x420D64, 0x420D78, 0x420D80, 0x420DA0,
-    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, false, 191, 129, 110, 118, 122, 0,
+    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, false, 191, 129, 110, 118, 122, 0,
     {{137, 4, kMarkKeyhole, 0}, {118, 4, kMarkPuzzle, 0}, {122, 4, kMarkPuzzle, 0},
-     {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0}},
+     {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0},
+     {129, 4, kMarkItem, kItemKey}, {110, 4, kMarkItem, kItemPiece}, {126, 1, kMarkItem, kItemPiece}, {141, 3, kMarkItem, kItemPiece},   // (126 the lead bar, 143 the Scion)
+     {93, 2, kMarkItem, kItemMedipack}, {84, 4, kMarkItem, kItemWeapon}, {89, 3, kMarkItem, kItemAmmo}},
     {"LVL_GYM", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3A", "LVL_LEVEL3B", "LVL_LEVEL4", "LVL_LEVEL5", "LVL_LEVEL6",
      "LVL_LEVEL7A", "LVL_LEVEL7B", "LVL_LEVEL8A", "LVL_LEVEL8B", "LVL_LEVEL8C", "LVL_LEVEL10A", "LVL_LEVEL10B",
      "LVL_LEVEL10C", "LVL_EGYPT", "LVL_CAT", "LVL_END", "LVL_END2"}};
 
 inline constexpr Game TR2 = {
     TRML_GAME_TR2, 0x37CBB0, 0x15F208, 0x532D2C, 0x434D30, 0x45EEE0, 0x434B58, 0x434E1C, 0x532700, 0x45EEE8, 0x45EF00,
-    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, false, 265, 193, 174, 182, 186, 226,
+    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, false, 265, 193, 174, 182, 186, 226,
     {{201, 4, kMarkKeyhole, 0}, {226, 1, kMarkKeyhole, 1}, {227, 1, kMarkKeyhole, 1},   // (the gong and the detonator: the second key)
      {182, 4, kMarkPuzzle, 0}, {186, 4, kMarkPuzzle, 0},
-     {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0}},
+     {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0},
+     {193, 4, kMarkItem, kItemKey}, {174, 4, kMarkItem, kItemPiece}, {205, 2, kMarkItem, kItemPiece}, {149, 2, kMarkItem, kItemMedipack},
+     {135, 7, kMarkItem, kItemWeapon}, {143, 6, kMarkItem, kItemAmmo}, {151, 1, kMarkItem, kItemFlares}, {190, 3, kMarkItem, kItemSecret}},   // (190: the dragons)
     {"LVL_ASSAULT", "LVL_WALL", "LVL_BOAT", "LVL_VENICE", "LVL_OPERA", "LVL_RIG", "LVL_PLATFORM", "LVL_UNWATER", "LVL_KEEL",
      "LVL_LIVING", "LVL_DECK", "LVL_SKIDOO", "LVL_MONASTRY", "LVL_CATACOMB", "LVL_ICECAVE", "LVL_EMPRTOMB", "LVL_FLOATING",
      "LVL_XIAN", "LVL_HOUSE", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3", "LVL_LEVEL4", "LVL_LEVEL5"}};
 
 inline constexpr Game TR3 = {
     TRML_GAME_TR3, 0x3D6AD0, 0x1B882C, 0x594E28, 0x495E30, 0x496D00, 0x495C58, 0x495EB8, 0x4C0D28, 0x4C0D30, 0x4C0D40,
-    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, true, 376, 224, 205, 213, 217, 0,
+    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, true, 376, 224, 205, 213, 217, 0,
     {{232, 4, kMarkKeyhole, 0}, {295, 1, kMarkKeyhole, 1},    // (the detonator in Nevada: the second key)
      {213, 4, kMarkPuzzle, 0}, {217, 4, kMarkPuzzle, 0},
-     {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0}},
+     {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0},
+     {224, 4, kMarkItem, kItemKey}, {205, 4, kMarkItem, kItemPiece}, {236, 2, kMarkItem, kItemPiece}, {240, 4, kMarkItem, kItemPiece},   // (240: the artefacts)
+     {176, 2, kMarkItem, kItemMedipack}, {160, 8, kMarkItem, kItemWeapon}, {169, 7, kMarkItem, kItemAmmo}, {178, 1, kMarkItem, kItemFlares}},
     {"LVL_HOUSE", "LVL_JUNGLE", "LVL_TEMPLE", "LVL_QUADCHAS", "LVL_TONYBOSS", "LVL_SHORE", "LVL_CRASH", "LVL_RAPIDS",
      "LVL_TRIBOSS", "LVL_ROOFS", "LVL_SEWER", "LVL_TOWER", "LVL_OFFICE", "LVL_NEVADA", "LVL_COMPOUND", "LVL_AREA51",
      "LVL_ANTARC", "LVL_MINES", "LVL_CITY", "LVL_CHAMBER", "LVL_STPAUL", "LVL_SCOTLAND", "LVL_WILLSDEN", "LVL_CHUNNEL",
