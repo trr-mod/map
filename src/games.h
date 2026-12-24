@@ -20,7 +20,7 @@ constexpr uint32_t ROOM_NZ        = 0x3C;         // int16
 constexpr uint32_t ROOM_NX        = 0x3E;         // int16
 constexpr uint32_t ROOM_ITEM_LIST = 0x60;         // int16: the first item in the room, -1 none
 constexpr uint32_t ROOM_FLIPPED   = 0x64;         // int16: its flip-map twin (the unused half), -1 none
-constexpr uint32_t ROOM_FLAGS     = 0x66;         // uint16, bit 0 = water
+constexpr uint32_t ROOM_FLAGS     = 0x66;         // uint16, bit 0 = water; III: bit 7 = a swamp, where she wades however deep it is
 // SECTOR. Heights in clicks of 256 units; floor -127 = a wall. A shut door makes its sectors walls until it opens.
 constexpr uint32_t SECTOR_STRIDE   = 0x0C;
 constexpr uint32_t SECTOR_FD_INDEX = 0x00;        // uint16 into the floor data, 0 = none
@@ -88,6 +88,7 @@ struct Game {
     uint32_t vehicle;              // int16: the item she rides, -1 none; 0 = the game has no vehicles
     uint32_t secrets;              // uint16: a bit for each secret she has found, set by the floor she steps on (a trigger with
                                    // action 10); 0 = the game's secrets are things to pick up (its files have such floors, that do nothing)
+    int swim_depth;                // water up to here she wades through, deeper she swims; 0 = in any water
     bool triangles;                // a floor or ceiling can be two triangles, and GetFloor goes by its lowest or highest corner
     int object_count;
     int16_t key1, puzzle1;         // what she carries: four of each
@@ -101,7 +102,7 @@ struct Game {
 
 inline constexpr Game TR1 = {
     TRML_GAME_TR1, 0x33EA90, 0x105AB8, 0x4F4BD0, 0x420C30, 0x420D68, 0x420A60, 0x420D64, 0x420D78, 0x420D80, 0x420DA0,
-    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, 0, 0x4F4BE4, false, 191, 129, 110, 118, 122, 37, 35, 0,
+    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, 0, 0x4F4BE4, 0, false, 191, 129, 110, 118, 122, 37, 35, 0,
     {{137, 4, kMarkKeyhole, 0}, {118, 4, kMarkPuzzle, 0}, {122, 4, kMarkPuzzle, 0},
      {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0},
      {129, 4, kMarkItem, kItemKey}, {110, 4, kMarkItem, kItemPiece}, {126, 1, kMarkItem, kItemPiece}, {141, 3, kMarkItem, kItemPiece},   // (126 the lead bar, 143 the Scion)
@@ -112,7 +113,7 @@ inline constexpr Game TR1 = {
 
 inline constexpr Game TR2 = {
     TRML_GAME_TR2, 0x37CBB0, 0x15F208, 0x532D2C, 0x434D30, 0x45EEE0, 0x434B58, 0x434E1C, 0x532700, 0x45EEE8, 0x45EF00,
-    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, 0x37CA28, 0, false, 265, 193, 174, 182, 186, 59, 55, 226,
+    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, 0x37CA28, 0, 730, false, 265, 193, 174, 182, 186, 59, 55, 226,
     {{201, 4, kMarkKeyhole, 0}, {226, 1, kMarkKeyhole, 1}, {227, 1, kMarkKeyhole, 1},   // (the gong and the detonator: the second key)
      {182, 4, kMarkPuzzle, 0}, {186, 4, kMarkPuzzle, 0},
      {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0},
@@ -125,7 +126,7 @@ inline constexpr Game TR2 = {
 
 inline constexpr Game TR3 = {
     TRML_GAME_TR3, 0x3D6AD0, 0x1B882C, 0x594E28, 0x495E30, 0x496D00, 0x495C58, 0x495EB8, 0x4C0D28, 0x4C0D30, 0x4C0D40,
-    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, 0x3D6948, 0x594E3C, true, 376, 224, 205, 213, 217, 87, 83, 0,
+    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, 0x3D6948, 0x594E3C, 730, true, 376, 224, 205, 213, 217, 87, 83, 0,
     {{232, 4, kMarkKeyhole, 0}, {295, 1, kMarkKeyhole, 1},    // (the detonator in Nevada: the second key)
      {213, 4, kMarkPuzzle, 0}, {217, 4, kMarkPuzzle, 0},
      {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0},

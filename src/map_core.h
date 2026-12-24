@@ -17,6 +17,11 @@ constexpr uint8_t kNoRoom = 255;
 constexpr uint8_t kNoSecret = 255;
 // Floors that kill her: as she touches them (lava, but also the rapids of Madubu Gorge), or if she falls on their spikes.
 enum Danger : uint8_t { kNoDanger = 0, kDeadly = 1, kSpikes = 2 };
+// What a place is for her: a floor to walk on (also a shut trapdoor, or a floor that has not fallen yet), a hole, a floor with no room to
+// stand (III: to crawl) on, water she wades through or swims in.
+enum Ground : uint8_t { kFloor = 0, kHole = 1, kTight = 2, kWade = 3, kSwim = 4 };
+// Of the floors, in the map's key only, after the dangers.
+enum FloorKey : uint8_t { kKeySlide = 3, kKeyWade = 4, kKeySwim = 5 };
 
 // Tomb Raider III: what a floor or a ceiling is like on either side of a diagonal of its sector (the same on both when it is in
 // one piece), when it is not flat.
@@ -38,7 +43,7 @@ struct Shape {
 struct Room {
     int x = 0, z = 0;                     // world position of the grid's corner
     int nx = 0, nz = 0;                   // sectors along x / z; sector (xi, zi) is index zi + xi * nz
-    bool water = false;
+    bool water = false, swamp = false;
     bool twin = false;                    // the unused half of a flip-map pair: nothing leads there, it is not drawn
     std::vector<int8_t> floor, ceil;      // clicks; floor kWall = a wall
     std::vector<int8_t> tilt_x, tilt_z;   // floor slope (the game's tilt bytes), 0 = flat
@@ -95,7 +100,10 @@ struct Level {
     uint32_t hash = 0;
     std::vector<Room> rooms;
     std::vector<Mark> marks;
-    struct Slab { int x, y, z; };
+    struct Slab {
+        int x, y, z;
+        bool operator==(const Slab&) const = default;
+    };
     std::vector<Slab> slabs;              // floors that fall when she steps on them, those still there
     uint32_t secrets_found = 0;           // a bit for each: hers already
 };
@@ -119,6 +127,12 @@ void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint
 // The secrets with a floor on the map, a bit for each; the dangers on it, bit 1 << Danger.
 uint32_t secrets_seen(const Level& L);
 uint32_t dangers_seen(const Level& L);
+// What sector `idx` of room `room` is for her. *stand_room, *stand_idx: the sector she would stand on there, for water its bottom.
+Ground ground_at(const Level& L, int room, int idx, int* stand_room, int* stand_idx);
+// Does she slide down that side (0, 1: Shape) of the floor? *dx, *dz: where to, one of the four directions, as the game does it.
+bool slides(const Room& r, int idx, int side, int* dx, int* dz);
+// The sorts of floors on the map that have a line in its key, bit 1 << FloorKey.
+uint32_t floors_seen(const Level& L);
 // The same number for the same level, whichever halves of its flip-map pairs are in use.
 uint32_t level_hash(const Level& L);
 // A checksum of what the rooms look like now (floors, ceilings, openings, holes): changes when a door opens or shuts

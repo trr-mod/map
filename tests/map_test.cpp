@@ -202,7 +202,80 @@ static void core_tests() {
         check(seen(T, 2, 2, 3) && trmap::count_seen(T) > 3 && !seen(T, 1, 2, 3), "from below: not the room above");
     }
 
-    printf("5. The file\n");
+    printf("5. Where she walks, slides, wades and swims\n");
+    {
+        const bool first = tomb::now == &tomb::TR1, third = tomb::now == &tomb::TR3;
+        trmap::Level T = L;
+        trmap::clear_seen(T);
+        const auto ground = [&](int room, int xi, int zi, int stands) {
+            int sr = -1, sk = -1;
+            const trmap::Ground g = trmap::ground_at(T, room, zi + xi * kNz[room], &sr, &sk);
+            check(sr == stands && sk == zi + xi * kNz[sr], "where she would stand");
+            return g;
+        };
+        check(ground(0, 1, 1, 0) == trmap::kFloor, "a floor");
+        T.rooms[0].ceil[1 + 1 * 7] = -2;
+        check(ground(0, 1, 1, 0) == (third ? trmap::kFloor : trmap::kTight), "two clicks high: in III she crawls there");
+        T.rooms[0].ceil[1 + 1 * 7] = 0;
+        check(ground(0, 1, 1, 0) == trmap::kTight, "no height at all");
+        T.rooms[1].water = false;
+        check(ground(1, 2, 3, 1) == trmap::kHole, "a hole with a dry room below");
+        trmap::Mark hatch;
+        hatch.kind = trmap::kMarkHatch;
+        hatch.x = wx(1, 2);
+        hatch.z = wz(3);
+        T.marks.push_back(hatch);
+        check(ground(1, 2, 3, 1) == trmap::kFloor, "with a shut trapdoor on it: a floor");
+        T.marks[0].done = true;
+        check(ground(1, 2, 3, 1) == trmap::kHole, "an open one: a hole again");
+        T.rooms[2].water = true;
+        for (const int deep : {1, 2, 3, 8}) {
+            T.rooms[2].floor[3 + 2 * 7] = static_cast<int8_t>(deep);
+            const trmap::Ground want = first || deep > 2 ? trmap::kSwim : trmap::kWade;
+            check(ground(2, 2, 3, 2) == want && ground(1, 2, 3, 2) == want, "water: how deep it is says it, from inside and from above; in I she always swims");
+        }
+        check(ground(2, 1, 3, 2) == trmap::kSwim, "water up to the ceiling: she swims");
+        T.rooms[2].swamp = true;
+        check(ground(1, 2, 3, 2) == trmap::kWade, "a swamp: she wades however deep it is");
+        T.rooms[2].swamp = false;
+        check(trmap::floors_seen(T) == 0, "none seen: none in the key");
+        T.rooms[1].seen[3 + 2 * 7] = 1;
+        check(trmap::floors_seen(T) == 1u << trmap::kKeySwim, "the water seen from above");
+        T.rooms[2].danger[3 + 2 * 7] = trmap::kSpikes;
+        check(trmap::dangers_seen(T) == 0, "spikes at its bottom: not seen from there");
+        T.rooms[2].danger[3 + 2 * 7] = trmap::kDeadly;
+        check(trmap::dangers_seen(T) == 1u << trmap::kDeadly, "water that kills: it is");
+
+        // The slope of room 0's (5, 5), its two tilt bytes: more than 2 and she slides, down the steeper of the two.
+        struct { int tx, tz, dx, dz; } const slopes[] = {{2, -2, 0, 0}, {3, 0, -1, 0}, {-3, 1, 1, 0}, {1, 4, 0, -1}, {0, -3, 0, 1}, {3, 3, -1, 0}, {-3, -4, 0, 1}};
+        for (const auto& s : slopes) {
+            g_fd[8] = static_cast<uint16_t>((s.tz & 0xFF) << 8 | (s.tx & 0xFF));
+            trmap::Level Q;
+            check(trmap::read_rooms(g_rooms, 4, g_fd, &Q), "read with that slope");
+            const int k = 5 + 5 * 7;
+            int dx = 9, dz = 9;
+            check(trmap::slides(Q.rooms[0], k, 0, &dx, &dz) == (s.dx || s.dz) && dx == s.dx && dz == s.dz, "slides or not, and where to");
+            check(trmap::floor_y(Q.rooms[0], k, 512 + 400 * dx, 512 + 400 * dz) >= trmap::floor_y(Q.rooms[0], k, 512, 512), "that is down");
+            // Its picture: a greyer colour than a floor she walks on and an arrow, only if she slides.
+            Q.rooms[0].seen[k] = 1;
+            check(trmap::floors_seen(Q) == (s.dx || s.dz ? 1u << trmap::kKeySlide : 0u), "in the key if she slides");
+            trmap::View v;
+            v.cx = wx(0, 5);
+            v.cz = wz(5);
+            v.w = v.h = 64;
+            v.ppu = 64.0 / 1024;
+            std::vector<uint32_t> pix(64 * 64);
+            trmap::paint(Q, v, pix.data());
+            const auto dark = [&](int x, int y) { const uint32_t c = pix[static_cast<size_t>(y) * 64 + x]; return static_cast<int>(c >> 8 & 0xFF); };
+            const uint32_t c = pix[10 * 64 + 10];
+            check(((c & 0xFF) * 100 > (c >> 16 & 0xFF) * 72) == (s.dx || s.dz), "greyer if she slides");
+            const int tip = dark(32 + 12 * dx, 32 - 12 * dz), beside = dark(32 + 12 * dx + 11 * dz, 32 - 12 * dz + 11 * dx);
+            if (s.dx || s.dz) check(tip + 15 < beside, "the arrow's tip is where she goes");
+        }
+        g_fd[8] = 0x0002;
+    }
+
+    printf("6. The file\n");
     const int count = trmap::count_seen(L);
     std::vector<uint8_t> file = trmap::save_seen(L);
     trmap::Level M = L;
@@ -224,7 +297,7 @@ static void core_tests() {
     check(in_room2 > 0 && trmap::load_seen(G, file.data(), file.size()) && trmap::count_seen(G) == count - in_room2 &&
           G.rooms[0].seen == L.rooms[0].seen, "a room of another size is skipped, the rest read");
 
-    printf("6. Drawing\n");
+    printf("7. Drawing\n");
     {
         const int W = 400, H = 400;
         std::vector<uint32_t> pix(W * H, 0);

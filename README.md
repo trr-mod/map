@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.8.
+Versione 1.9.
 
 ## Giochi
 
@@ -29,8 +29,16 @@ Poi, a gioco chiuso:
 ## Usarla
 
 La mappa parte vuota: il pavimento compare man mano che Lara lo vede, e muri, piani alti e soffitti bassi le bloccano la vista.
-Le pareti sono linee chiare, i dislivelli linee scure, l'acqua è blu; i piani più lontani dal suo sono sfumati. In
+Le pareti sono linee chiare, i dislivelli linee scure; i piani più lontani dal suo sono sfumati. In
 Tomb Raider III molti riquadri sono divisi in due triangoli ad altezze diverse, e la mappa li disegna così.
+
+Il colore di una casella dice che cosa ci fa Lara:
+
+- **sabbia**: ci cammina, anche sopra una botola chiusa. Più è in alto, più è chiara;
+- **sabbia grigiastra con una freccia**: è troppo ripida, e Lara scivola dove indica la freccia;
+- **azzurro**: acqua bassa, dove cammina lentamente. Anche le paludi del III;
+- **blu scuro**: acqua dove nuota. Nel I è sempre così, perché lì Lara nuota anche nell'acqua bassa;
+- **nero**: un foro; **marrone scuro**: il soffitto è troppo basso per starci.
 
 | | Tastiera e mouse | Controller |
 |---|---|---|

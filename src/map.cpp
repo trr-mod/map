@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.8", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.9", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -58,7 +58,7 @@ void map_shown(bool open) {
     else level::save_soon();
 }
 
-// The key to the markers, bottom left: a line for each sort she has found, with how many there are (not of the dangers).
+// The key to the markers, bottom left: a line for each sort she has found, with how many there are (not of the dangers, slopes and waters).
 void paint_legend(const Picture& p, const trmap::Level& level, int margin, const trmap::Show& show) {
     using namespace trmap;
     struct Line { const char* name; uint8_t kind, lock; bool have, done; };   // (lock: of an item, its sort)
@@ -91,9 +91,12 @@ void paint_legend(const Picture& p, const trmap::Level& level, int margin, const
         {"Flares", kMarkItem, kItemFlares, false, false},
         {"Deadly floor", kMarkFloor, kDeadly, false, false},
         {"Spikes", kMarkFloor, kSpikes, false, false},
+        {"Slope: she slides", kMarkFloor, kKeySlide, false, false},
+        {"Water: she wades", kMarkFloor, kKeyWade, false, false},
+        {"Water: she swims", kMarkFloor, kKeySwim, false, false},
     };
     int count[std::size(k)] = {};
-    const uint32_t seen = show.secrets ? secrets_seen(level) : 0, dangers = show.dangers ? dangers_seen(level) : 0;
+    const uint32_t seen = show.secrets ? secrets_seen(level) : 0, dangers = (show.dangers ? dangers_seen(level) : 0) | floors_seen(level);
     for (size_t i = 0; i < std::size(k); ++i)
         if (k[i].kind == kMarkFloor)
             count[i] = k[i].lock ? static_cast<int>(dangers >> k[i].lock & 1) : std::popcount(seen & (k[i].done ? level.secrets_found : ~level.secrets_found));
@@ -211,7 +214,7 @@ bool map_draw(const TrmlFrame& f) {
         say((map_key ? map_key.shown() + " / " : "") + tr("Esc: close"));
     }
     draw_text(p, help.c_str(), FACE_TEXT, small, f.w / 2, f.h - margin, ALIGN_CENTRE, trml::theme().muted);
-    if (show.any()) paint_legend(p, *now.level, margin, show);
+    paint_legend(p, *now.level, margin, show);
     return true;
 }
 
