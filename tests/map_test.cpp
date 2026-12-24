@@ -728,12 +728,12 @@ static void items_tests() {
     check(trmap::mark_shown(mark(5)) && mark(5).found_ms != 0 && !trmap::mark_urgent(mark(5)) && mark(6).item == 6 && !trmap::mark_shown(mark(6)), "a vehicle she has seen is shown, another is not");
     big.draw(640, 360, 2000);
     const auto parked = big.pix;
-    for (const char* row : {"marks", "items", "secrets"}) g_rows.at(row).value = 0;
+    for (const char* row : {"marks", "items", "dangers"}) g_rows.at(row).value = 0;
     big.draw(640, 360, 2016);
     check(big.pix == parked, "it does not go by the other switches");
     g_rows.at("vehicles").value = 0;
     check(big.draw(640, 360, 2032) && big.pix != parked, "but by its own");
-    for (const char* row : {"marks", "items", "secrets", "vehicles"}) g_rows.at(row).value = 1;
+    for (const char* row : {"marks", "items", "dangers", "vehicles"}) g_rows.at(row).value = 1;
     const unsigned still = level::now().version;
     put<int32_t>(item(5), tomb::ITEM_POS_Y, 40);
     ticks(30);
@@ -761,6 +761,8 @@ static void items_tests() {
 // Floors that give a secret (I, III): (5, 4) of room 0, seen from (5, 3), number 3; one in the unused half of the flip map, number 1.
 static void secrets_tests() {
     check((tomb::now->secrets == 0) == (tomb::now == &tomb::TR2), "in II secrets are things to pick up");
+    check(g_rows.at("secrets").value == 0 && g_rows.at("dangers").value == 1, "the secrets are off until she who plays wants them, the dangers on");
+    g_rows.at("secrets").value = 1;
     check(g_rows.count("secrets") == 1 && (g_rows.count("vehicles") == 1) == (tomb::now != &tomb::TR1), "a switch for the secrets; one for the vehicles where there are any");
     build_level();
     const uint16_t trigger[6] = {0x8004, 0, 0x8000 | 10 << 10 | 3, 0x8004, 0, 0x8000 | 10 << 10 | 1};
@@ -823,6 +825,93 @@ static void secrets_tests() {
     put<int32_t>(g_base, tomb::now->flip_status, 0);
     ticks();
     check(view().rooms[1].secret[3 + 3 * 7] == trmap::kNoSecret, "and takes it away again");
+}
+
+// Floors that kill: (5, 2) of room 0 itself, (5, 4) has spikes, both seen from (5, 3); spikes in room 1 over the hole into room 2, on
+// its floor; others where they do not count.
+static void dangers_tests() {
+    // On the ground red is what kills: a locked door is red, a trapdoor is not, whatever opens it, on the map and in its key.
+    for (const uint8_t kind : {trmap::kMarkDoor, trmap::kMarkHatch})
+        for (const uint8_t lock : {trmap::kLockOther, trmap::kLockLever, trmap::kLockPuzzle, trmap::kLockKey})
+            for (const bool key : {false, true}) {
+                trmap::Level one;
+                trmap::Mark m;
+                m.kind = kind;
+                m.lock = lock;
+                m.found = true;
+                one.marks.push_back(m);
+                std::vector<uint32_t> pix(64 * 64, 0xFF000000);
+                trmap::MarkView v;
+                v.ox = v.oy = 32;
+                v.ppu = 40.0 / 1024;
+                v.show.marks = true;
+                if (key) trmap::mark_icon(pix.data(), 64, 64, 32, 32, 10, m);
+                else trmap::paint_marks(one, v, pix.data(), 64, 64);
+                const auto part = [](uint32_t c, int shift) { return static_cast<int>(c >> shift & 0xFF); };
+                const auto red = std::count_if(pix.begin(), pix.end(), [&](uint32_t c) { return part(c, 16) > 120 && part(c, 16) > 2 * part(c, 8) && part(c, 16) > 2 * part(c, 0); });
+                const auto drawn = std::count_if(pix.begin(), pix.end(), [&](uint32_t c) { return part(c, 16) > 120; });
+                check(drawn > 20 && (kind == trmap::kMarkDoor ? red > 20 : red == 0), "a locked door is red, a trapdoor never");
+            }
+
+    build_level();
+    const uint16_t kills[4] = {0x0005, 0x8004, 0, 0x8000 | 10 << 10 | 2};   // (and a trigger after it)
+    memcpy(g_fd + 30, kills, sizeof kills);
+    set_sector(0, 5, 2, 0, -16, 255, 255, 30);
+    set_sector(3, 3, 3, 0, -16, 255, 255, 30);
+    static std::vector<uint8_t> items(8 * tomb::ITEM_STRIDE, 0);
+    const auto lay = [&](int i, int room, int xi, int zi, int y, int next, int flags = 0) {
+        uint8_t* it = items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE;
+        put<int16_t>(it, tomb::ITEM_OBJECT, tomb::now->spikes);
+        put<int16_t>(it, tomb::ITEM_ROOM, static_cast<int16_t>(room));
+        put<int32_t>(it, tomb::ITEM_POS_X, wx(room, xi));
+        put<int32_t>(it, tomb::ITEM_POS_Y, y);
+        put<int32_t>(it, tomb::ITEM_POS_Z, wz(zi));
+        put<uint16_t>(it, tomb::ITEM_FLAGS, static_cast<uint16_t>(flags));
+        put<int16_t>(it, tomb::ITEM_NEXT_ITEM, static_cast<int16_t>(next));
+    };
+    const auto list = [](int room, int first) { put<int16_t>(g_rooms + room * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(first)); };
+    lay(0, 0, 5, 4, 0, 1);
+    lay(1, 0, 5, 1, -3000, 2);                          // up on a wall
+    lay(2, 0, 1, 1, 0, 3, tomb::ITEM_STATUS_MASK);      // invisible
+    lay(3, 0, 5, 2, 0, -1);                             // on the floor that kills anyway
+    lay(4, 1, 2, 3, 2048, -1);
+    lay(5, 3, 1, 1, 0, -1);                             // in the unused half
+    list(0, 0);
+    list(1, 4);
+    list(2, -1);
+    list(3, 5);
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->level_number, 7);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    stand(0, wx(0, 1), 0, wz(1));
+    ticks();
+    const trmap::Level L = view();
+    const auto at = [&](int r, int xi, int zi) { return L.rooms[r].danger[zi + xi * kNz[r]]; };
+    check(at(0, 5, 2) == trmap::kDeadly && at(0, 5, 4) == trmap::kSpikes, "a floor that kills, and one with spikes");
+    check(at(0, 5, 1) == 0 && at(0, 1, 1) == 0 && at(3, 1, 1) == 0, "not those on a wall, invisible or in the unused half");
+    check(at(1, 2, 3) == 0 && at(2, 2, 3) == trmap::kSpikes, "over a hole: the floor below has them");
+    check(trmap::dangers_seen(L) == 0, "not seen yet");
+    stand(0, wx(0, 5), 0, wz(3));
+    ticks();
+    check((trmap::dangers_seen(view()) & 6) == 6, "both seen");
+    check(L.rooms[0].secret[2 + 5 * 7] == (tomb::now->secrets ? 2 : trmap::kNoSecret), "what comes after it is read too");
+
+    g_rows.at("secrets").value = 0;
+    Shown big("map"), small("minimap");
+    big.v.shown(big.v.user, 1);
+    big.draw(640, 360, 1000);
+    small.draw(158, 158, 1000);
+    const auto with = big.pix, with_small = small.pix;
+    g_rows.at("dangers").value = 0;
+    check(big.draw(640, 360, 1100) && big.pix != with && small.draw(158, 158, 1100) && small.pix != with_small, "switched off: like the others, on both");
+    g_rows.at("dangers").value = 1;
+    check(big.draw(640, 360, 1200) && big.pix == with, "and on again");
+    // Red and purple, in the middle of their blocks (32 blocks are as high as the map; she is in its middle).
+    const auto colour = [&](int zi) { return big.pix[static_cast<size_t>(180 - (zi - 3) * 360 / 32 + 1) * 640 + 320 + 1]; };
+    const auto part = [](uint32_t c, int shift) { return static_cast<int>(c >> shift & 0xFF); };
+    check(part(colour(2), 16) > 2 * part(colour(2), 8) && part(colour(2), 16) > 2 * part(colour(2), 0), "what kills is red");
+    check(part(colour(4), 0) > part(colour(4), 8) + 40 && part(colour(4), 16) > part(colour(4), 8) + 40, "the spikes are purple");
 }
 
 // ---- the map and the saved games ----
@@ -1072,8 +1161,24 @@ static void real_level(const char* file, int number) {
     write_png("minimap.png", small.pix, 238, 238);
     printf("the minimap: %.1f ms\n", small.ms);
 
-    // Two blocks from each secret, to be looked at: once to be found, once found.
+    // On a floor that kills and on spikes, and two blocks from each secret, to be looked at (once to be found, once found).
     const trmap::Level now = view();
+    g_rows.at("secrets").value = 1;
+    for (const int danger : {trmap::kDeadly, trmap::kSpikes})
+        for (size_t r = 0, done = 0; r < now.rooms.size() && !done; ++r) {
+            const trmap::Room& R = now.rooms[r];
+            for (int k = 0; k < R.sectors() && !R.twin && !done; ++k) {
+                if (R.danger[k] != danger || R.floor[k] == trmap::kWall || !R.seen[k]) continue;
+                done = 1;
+                stand(static_cast<int>(r), R.x + k / R.nz * 1024 + 512, trmap::floor_y(R, k, 512, 512), R.z + k % R.nz * 1024 + 512, 0x2000);
+                ticks();
+                Shown near_by("map"), round("minimap");
+                near_by.v.shown(near_by.v.user, 1);
+                CHECK(near_by.draw(1280, 720, 9000) && round.draw(238, 238, 9000));
+                write_png(danger == trmap::kDeadly ? "deadly.png" : "spikes.png", near_by.pix, near_by.w, near_by.h);
+                write_png(danger == trmap::kDeadly ? "deadly_minimap.png" : "spikes_minimap.png", round.pix, 238, 238);
+            }
+        }
     uint32_t drawn = 0;
     for (size_t r = 0; r < now.rooms.size(); ++r) {
         const trmap::Room& R = now.rooms[r];
@@ -1130,7 +1235,16 @@ static void floors(const char* dll, int count, char** files) {
         if (vehicles) printf("%s: %d vehicles, %d shown\n", strrchr(files[i], '\\') + 1, vehicles, shown);
         CHECK(vehicles == shown);
         all_vehicles += vehicles;
-        trmap::read_secrets(p.rooms.data(), p.room_count, p.floor_data.data(), &all);
+        trmap::read_floors(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data(), &all);
+        int deadly = 0, spiked = 0, spikes = 0;
+        for (const trmap::Room& R : all.rooms)
+            for (int k = 0; k < R.sectors() && !R.twin; ++k) deadly += R.danger[k] == trmap::kDeadly, spiked += R.danger[k] == trmap::kSpikes;
+        for (int n = 0; n < p.item_count; ++n) {
+            int16_t object;
+            memcpy(&object, p.items.data() + static_cast<size_t>(n) * tomb::ITEM_STRIDE + tomb::ITEM_OBJECT, 2);
+            spikes += object == tomb::now->spikes;
+        }
+        if (deadly || spikes) printf("%s: %d floors kill, %d have spikes (%d items)\n", strrchr(files[i], '\\') + 1, deadly, spiked, spikes);
         const uint32_t secrets = trmap::secrets_seen(all);
         if (secrets) printf("%s: %d secrets\n", strrchr(files[i], '\\') + 1, std::popcount(secrets));
         all_secrets += std::popcount(secrets);
@@ -1223,5 +1337,6 @@ int main(int argc, char** argv) {
     mod_tests();
     items_tests();
     secrets_tests();
+    dangers_tests();
     return finish();
 }

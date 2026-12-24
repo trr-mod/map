@@ -1,14 +1,14 @@
 // What the menu shows of this mod while it is off.
 #include <winver.h>
 1 VERSIONINFO
-FILEVERSION 1,6,0,0
+FILEVERSION 1,7,0,0
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "FileDescription", "Map and minimap of the places Lara has seen"
-            VALUE "FileVersion", "1.6"
+            VALUE "FileVersion", "1.7"
         END
     END
     BLOCK "VarFileInfo"

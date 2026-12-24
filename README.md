@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.6.
+Versione 1.7.
 
 ## Giochi
 
@@ -49,7 +49,13 @@ resta dove Lara lascia il veicolo e sparisce mentre lo guida. La motoslitta di u
 
 I segreti si vedono dopo che Lara ha visto il posto. Nel II sono i draghi, con una stella dorata che sparisce quando li raccoglie. Nel I
 e nel III sono caselle del pavimento: hanno un colore un po' diverso e una S al centro, dorate finché il segreto è da trovare, verdi
-quando è preso. Si spengono con "Segreti".
+quando è preso. Siccome possono svelare un segreto prima che lo trovi, in partenza sono spenti: si accendono con "Segreti".
+
+I pavimenti che uccidono Lara appena li tocca sono rossi: la lava, ma anche altro, come le rapide della Gola di Madubu. Quelli con i puntoni,
+che la uccidono se ci cade sopra, sono viola. Si spengono con "Pericoli".
+
+Le botole sono una cornice chiara finché sono chiuse, e allora ci si cammina sopra come su ogni pavimento, verde quando sono aperte. Il
+simbolo in mezzo dice che cosa le apre.
 
 Gli oggetti che Lara ha visto e non ha ancora raccolto hanno un simbolo quadrato: chiavi, pezzi, armi, medikit, munizioni e torce.
 Spariscono quando li raccoglie, e compaiono anche quelli lasciati dai nemici. Si spengono con "Oggetti".
@@ -88,7 +94,7 @@ Il compilatore è quello di `tr-mod-loader`, se quella repository è nella carte
 viene scaricato in `.toolchain\` (circa 180 MB, 700 su disco). Non installa nulla: per toglierlo basta cancellare la cartella.
 
 Le prove lavorano su copie in `build\run-...`; la cartella del gioco viene solo letta. Se il gioco c'è, la mappa viene provata
-su due o tre livelli veri di ogni gioco (le immagini finiscono in `build\run-...\map-1-LEVEL1`, `map-2-WALL`,
+su alcuni livelli veri di ogni gioco (le immagini finiscono in `build\run-...\map-1-LEVEL1`, `map-2-WALL`,
 `map-3-JUNGLE`...) e i pavimenti di tutti i livelli vengono confrontati con quelli che calcola il gioco.
 Se c'è anche il loader compilato, la mod viene caricata lì dentro. Quello che manca viene saltato.
 

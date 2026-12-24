@@ -259,7 +259,7 @@ void tick(int radius) {
         trmap::Level l;
         l.number = number;
         if (trmap::read_rooms(rooms, count, floor_data, &l)) {
-            trmap::read_secrets(rooms, count, floor_data, &l);
+            trmap::read_floors(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
             l.hash = trmap::level_hash(l);
             trmap::read_marks(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
             read_items(l);
@@ -289,7 +289,7 @@ void tick(int radius) {
         const uint32_t before = trmap::geometry_sig(g_level);
         if (!g_level.rooms.empty() && trmap::read_rooms(rooms, count, floor_data, &g_level) &&
             (flip != g_flip || before != trmap::geometry_sig(g_level))) {
-            if (flip != g_flip) trmap::read_secrets(rooms, count, floor_data, &g_level);
+            if (flip != g_flip) trmap::read_floors(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &g_level);
             g_look = changed = true;
         }
     }

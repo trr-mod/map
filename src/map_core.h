@@ -15,6 +15,8 @@ constexpr int kClick = 256;        // floor / ceiling heights come in clicks
 constexpr int8_t kWall = -127;     // a sector's floor value for a solid wall
 constexpr uint8_t kNoRoom = 255;
 constexpr uint8_t kNoSecret = 255;
+// Floors that kill her: as she touches them (lava, but also the rapids of Madubu Gorge), or if she falls on their spikes.
+enum Danger : uint8_t { kNoDanger = 0, kDeadly = 1, kSpikes = 2 };
 
 // Tomb Raider III: what a floor or a ceiling is like on either side of a diagonal of its sector (the same on both when it is in
 // one piece), when it is not flat.
@@ -44,6 +46,7 @@ struct Room {
     std::vector<int16_t> door;            // room seen through a wall sector (an opening in the wall), -1 = none
     std::vector<uint8_t> seen;            // 1 = explored
     std::vector<uint8_t> secret;          // the secret that stepping there gives (0..15), kNoSecret = none
+    std::vector<uint8_t> danger;          // Danger
     std::vector<int32_t> shape;           // number in `shapes`, -1 = none (always, but in Tomb Raider III)
     std::vector<Shape> shapes;
     const Shape* shape_of(int idx) const { return shape[idx] < 0 ? nullptr : &shapes[shape[idx]]; }
@@ -67,7 +70,7 @@ struct Mark {
     int x = 0, y = 0, z = 0;    // world; y grows downward
     int room = -1;
     int yaw = 0;                // 65536 = 360 degrees, 0 = facing +z
-    uint8_t lock = kLockNone;   // doors and hatches
+    uint8_t lock = kLockNone;   // doors and hatches; kMarkFloor: a Danger, 0 = it gives a secret
     int16_t start_state = -1;   // levers: the state they start the level in (their object's first animation)
     // Kept up to date by the game thread:
     bool found = false;         // she has seen where it is (kept in the map file)
@@ -97,21 +100,23 @@ struct Level {
 
 // What of all that the map shows.
 struct Show {
-    bool marks = false, items = false, secrets = false, vehicles = false;
-    bool any() const { return marks || items || secrets || vehicles; }
+    bool marks = false, items = false, secrets = false, vehicles = false, dangers = false;
+    bool any() const { return marks || items || secrets || vehicles || dangers; }
     bool of(const Mark& m) const {
-        return m.kind == kMarkVehicle ? vehicles : m.kind == kMarkFloor ? secrets : m.kind != kMarkItem ? marks : m.sub == kItemSecret ? secrets : items;
+        return m.kind == kMarkVehicle ? vehicles : m.kind != kMarkItem ? marks : m.sub == kItemSecret ? secrets : items;
     }
 };
 
 // Reads the game's rooms (`count` ROOM structs at `rooms`, floor data `fd`; layout in games.h) into `out`. The seen
-// bits already in `out` (and its secrets) are kept for every room whose grid is the same size (a rebuild after a flip map), the rest
+// bits already in `out` (and what read_floors has read) are kept for every room whose grid is the same size (a rebuild after a flip map), the rest
 // start unexplored. False when the data makes no sense; `out` is then unchanged.
 bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out);
-// Reads which floors give a secret, from the triggers in the floor data: once a level, and again when a flip map swaps its rooms.
-void read_secrets(const uint8_t* rooms, int count, const uint16_t* fd, Level* out);
-// The secrets with a floor on the map, a bit for each.
+// Reads which floors give a secret and which kill, from the floor data and the spikes among the items: once a level, and again when a
+// flip map swaps its rooms.
+void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
+// The secrets with a floor on the map, a bit for each; the dangers on it, bit 1 << Danger.
 uint32_t secrets_seen(const Level& L);
+uint32_t dangers_seen(const Level& L);
 // The same number for the same level, whichever halves of its flip-map pairs are in use.
 uint32_t level_hash(const Level& L);
 // A checksum of what the rooms look like now (floors, ceilings, openings, holes): changes when a door opens or shuts
@@ -165,6 +170,7 @@ struct View {
     int lara_yaw = 0;            // 65536 = 360 degrees; 0 = +z (up on the map), 0x4000 = +x (right)
     Show show;                   // draw these markers (under her marker)
     bool secrets = false;        // the floors that give a secret in another colour, with an S
+    bool dangers = false;        // those that kill in red, those with spikes in purple
     double turn = 0.0;           // the picture will be turned by this (minimap()): so that an S stays upright
     uint32_t now_ms = 0;         // the clock, for the ping of a marker just found
 };

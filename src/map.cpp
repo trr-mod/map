@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.6", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.7", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -23,13 +23,13 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586 / 65536;
 
-trml::Value map_key, reveal, marks_on, items_on, secrets_on, vehicles_on, mini_on, corner, mini_size, mini_blocks, turns;
+trml::Value map_key, reveal, marks_on, items_on, secrets_on, vehicles_on, dangers_on, mini_on, corner, mini_size, mini_blocks, turns;
 std::wstring game_text;                  // the game's folder of texts
 
 trmap::Show show_now() {
-    return {static_cast<bool>(marks_on), static_cast<bool>(items_on), static_cast<bool>(secrets_on), static_cast<bool>(vehicles_on)};
+    return {static_cast<bool>(marks_on), static_cast<bool>(items_on), static_cast<bool>(secrets_on), static_cast<bool>(vehicles_on), static_cast<bool>(dangers_on)};
 }
-double as_number(const trmap::Show& s) { return s.marks + s.items * 2 + s.secrets * 4 + s.vehicles * 8; }
+double as_number(const trmap::Show& s) { return s.marks + s.items * 2 + s.secrets * 4 + s.vehicles * 8 + s.dangers * 16; }
 
 // Has what is drawn from these numbers changed?
 struct Signature {
@@ -58,7 +58,7 @@ void map_shown(bool open) {
     else level::save_soon();
 }
 
-// The key to the markers, bottom left: a line for each sort she has found, with how many there are.
+// The key to the markers, bottom left: a line for each sort she has found, with how many there are (not of the dangers).
 void paint_legend(const Picture& p, const trmap::Level& level, int margin, const trmap::Show& show) {
     using namespace trmap;
     struct Line { const char* name; uint8_t kind, lock; bool have, done; };   // (lock: of an item, its sort)
@@ -74,6 +74,8 @@ void paint_legend(const Picture& p, const trmap::Level& level, int margin, const
         {"Locked door: opens some other way", kMarkDoor, kLockOther, false, false},
         {"Door: shut", kMarkDoor, kLockWalk, false, false},
         {"Door: open", kMarkDoor, kLockWalk, false, true},
+        {"Trapdoor: shut", kMarkHatch, 0, false, false},
+        {"Trapdoor: open", kMarkHatch, 0, false, true},
         {"Keyhole: used", kMarkKeyhole, 0, false, true},
         {"Slot: used", kMarkPuzzle, 0, false, true},
         {"Lever: pulled", kMarkLever, 0, false, true},
@@ -87,14 +89,17 @@ void paint_legend(const Picture& p, const trmap::Level& level, int margin, const
         {"Medipack", kMarkItem, kItemMedipack, false, false},
         {"Ammo", kMarkItem, kItemAmmo, false, false},
         {"Flares", kMarkItem, kItemFlares, false, false},
+        {"Deadly floor", kMarkFloor, kDeadly, false, false},
+        {"Spikes", kMarkFloor, kSpikes, false, false},
     };
     int count[std::size(k)] = {};
-    const uint32_t seen = show.secrets ? secrets_seen(level) : 0;
+    const uint32_t seen = show.secrets ? secrets_seen(level) : 0, dangers = show.dangers ? dangers_seen(level) : 0;
     for (size_t i = 0; i < std::size(k); ++i)
-        if (k[i].kind == kMarkFloor) count[i] = std::popcount(seen & (k[i].done ? level.secrets_found : ~level.secrets_found));
+        if (k[i].kind == kMarkFloor)
+            count[i] = k[i].lock ? static_cast<int>(dangers >> k[i].lock & 1) : std::popcount(seen & (k[i].done ? level.secrets_found : ~level.secrets_found));
     for (const Mark& m : level.marks) {
         if (!mark_shown(m) || !show.of(m)) continue;
-        const uint8_t kind = m.kind == kMarkHatch ? uint8_t(kMarkDoor) : m.kind;
+        const uint8_t kind = m.kind;
         const bool done = kind == kMarkLever ? m.used : m.done;
         const uint8_t lock = kind == kMarkItem ? m.sub : kind != kMarkDoor ? uint8_t(0) : done ? uint8_t(kLockWalk) : m.lock;
         for (size_t i = 0; i < std::size(k); ++i)
@@ -106,7 +111,7 @@ void paint_legend(const Picture& p, const trmap::Level& level, int margin, const
     const int step = std::max(20, p.h * 30 / 1000), px = std::max(11, p.h * 19 / 1000);
     const double s = step * 0.30;
     // On a darker ground: it often lies over light floors.
-    const auto text = [&](size_t i) { return std::string(tr(k[i].name)) + "  " + std::to_string(count[i]); };
+    const auto text = [&](size_t i) { return std::string(tr(k[i].name)) + (k[i].kind == kMarkFloor && k[i].lock ? "" : "  " + std::to_string(count[i])); };
     int lines = 0, wide = 0;
     for (size_t i = 0; i < std::size(k); ++i)
         if (count[i]) ++lines, wide = std::max(wide, text_width(text(i).c_str(), FACE_TEXT, px));
@@ -184,6 +189,7 @@ bool map_draw(const TrmlFrame& f) {
     v.lara_yaw = now.pose.yaw;
     v.show = show;                           // (no pings: the game stands still)
     v.secrets = show.secrets;
+    v.dangers = show.dangers;
     v.bg = trml::theme().bottom;
     trmap::paint(*now.level, v, f.pixels);
 
@@ -251,6 +257,7 @@ bool mini_draw(const TrmlFrame& f) {
     v.lara = true;
     v.marker = false;
     v.secrets = show.secrets;
+    v.dangers = show.dangers;
     v.turn = up;
     v.bg = trml::theme().bottom;
     v.bg_alpha = 0.62f;
@@ -309,7 +316,9 @@ bool mod_init(trml::Mod& mod) {
 
     items_on = mod.toggle("items", "Items", true,
                           {.desc = "Keys, medipacks, weapons and the like that she has seen and not picked up yet."});
-    secrets_on = mod.toggle("secrets", "Secrets", true,
+    dangers_on = mod.toggle("dangers", "Dangers", true,
+                            {.desc = "Floors that kill her, in red, and spikes, in purple, once she has seen them."});
+    secrets_on = mod.toggle("secrets", "Secrets", false,        // (seen from afar, it would give them away)
                             {.desc = "What gives a secret, once she has seen it: a star, or a floor of another colour with an S."});
     if (tomb::now->vehicle)
         vehicles_on = mod.toggle("vehicles", "Vehicles", true,

@@ -179,6 +179,8 @@ bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out)
         else R.seen.assign(n, 0);
         if (keep) R.secret = out->rooms[i].secret;
         else R.secret.assign(n, kNoSecret);
+        if (keep) R.danger = out->rooms[i].danger;
+        else R.danger.assign(n, kNoDanger);
     }
     out->rooms.swap(next);
     return true;
@@ -354,6 +356,7 @@ namespace {
 enum { kTrigTrigger = 0, kTrigPad = 1, kTrigSwitch = 2, kTrigKey = 3, kTrigPickup = 4, kTrigHeavy = 5, kTrigAntipad = 6,
        kTrigCombat = 7, kTrigDummy = 8, kTrigAnti = 9, kTrigHeavySwitch = 10, kTrigHeavyAnti = 11, kTrigMonkey = 12 };
 constexpr int kActObject = 0, kActCamera = 1, kActSecret = 10;
+constexpr int kFloorKills = -1;   // (no action of the game: what each_trigger says of a floor that kills)
 
 // What opens item `target`, from one trigger: its type and (switch, key, pickup) the item that sets it off.
 uint8_t lock_of(int type, int ref_object) {
@@ -382,7 +385,7 @@ uint8_t lock_of(int type, int ref_object) {
 // each thing it does (ref: the item a switch / key / pickup trigger is about, -1 for the others). The entries are read
 // as TestTriggers reads them: [floor] [ceiling] [door] and others, then the trigger: its setup word, the item word for
 // switch / key / pickup triggers, then action words until one with the end bit; a camera action has a second word
-// that carries the end bit instead.
+// that carries the end bit instead. A floor that kills has an entry of its own, before the trigger: fn(-1, -1, kFloorKills, 0, room, sector).
 template <class Fn> void each_trigger(const uint8_t* rooms, int count, const uint16_t* fd, Fn fn) {
     for (int i = 0; i < count; ++i) {
         const uint8_t* r = rooms + static_cast<size_t>(i) * tomb::ROOM_SIZE;
@@ -398,6 +401,8 @@ template <class Fn> void each_trigger(const uint8_t* rooms, int count, const uin
                 const int fn_type = e & 0x1F;
                 if (fn_type == 1 || floor_kind(fn_type) || ceil_kind(fn_type)) {
                     ++p;
+                } else if (fn_type == 5) {
+                    fn(-1, -1, kFloorKills, 0, i, k);
                 } else if (fn_type == 4) {
                     const int type = (e >> 8) & 0x3F;
                     ++p;   // timer, once, mask
@@ -415,7 +420,7 @@ template <class Fn> void each_trigger(const uint8_t* rooms, int count, const uin
                         fn(type, ref, act, w & 0x3FF, i, k);
                         if (act == kActCamera) end = (*p++ & 0x8000) != 0;
                     }
-                } else if (fn_type < 5 || (fn_type > 6 && fn_type < 19) || fn_type > 21) {   // (lava, walls and ceilings she can climb...)
+                } else if (fn_type < 5 || (fn_type > 6 && fn_type < 19) || fn_type > 21) {   // (walls and ceilings she can climb...)
                     break;   // no entry of these games: stop here
                 }
                 if (e & 0x8000) break;
@@ -482,14 +487,46 @@ void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8
     out->marks.swap(next);
 }
 
-void read_secrets(const uint8_t* rooms, int count, const uint16_t* fd, Level* out) {
-    if (!tomb::now->secrets || !rooms || !fd || count != static_cast<int>(out->rooms.size())) return;
-    for (Room& R : out->rooms) std::fill(R.secret.begin(), R.secret.end(), kNoSecret);
+void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out) {
+    if (!rooms || !fd || count != static_cast<int>(out->rooms.size())) return;
+    for (Room& R : out->rooms) {
+        std::fill(R.secret.begin(), R.secret.end(), kNoSecret);
+        std::fill(R.danger.begin(), R.danger.end(), kNoDanger);
+    }
     each_trigger(rooms, count, fd, [&](int, int, int action, int target, int room, int k) {
         Room& R = out->rooms[room];
-        // (the game goes by the lowest floor: a trigger over a hole does nothing)
-        if (action == kActSecret && target < 16 && k < R.sectors() && R.pit[k] == kNoRoom) R.secret[k] = static_cast<uint8_t>(target);
+        if (k >= R.sectors() || R.pit[k] != kNoRoom) return;       // (the game goes by the lowest floor: over a hole nothing happens)
+        if (action == kFloorKills) R.danger[k] = kDeadly;
+        if (action == kActSecret && tomb::now->secrets && target < 16) R.secret[k] = static_cast<uint8_t>(target);
     });
+    for (int i = 0; items && i < count; ++i) {
+        if (out->rooms[i].twin) continue;
+        int16_t idx = rd<int16_t>(rooms + static_cast<size_t>(i) * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST);
+        for (int guard = 0; idx >= 0 && guard < 1024; ++guard) {
+            const uint8_t* it = items + static_cast<size_t>(idx) * tomb::ITEM_STRIDE;
+            idx = rd<int16_t>(it, tomb::ITEM_NEXT_ITEM);
+            if (rd<int16_t>(it, tomb::ITEM_OBJECT) != tomb::now->spikes) continue;
+            if ((rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) == tomb::ITEM_STATUS_MASK) continue;
+            const int x = rd<int32_t>(it, tomb::ITEM_POS_X), z = rd<int32_t>(it, tomb::ITEM_POS_Z);
+            // The floor under them, down through the holes.
+            int r = i, k = plain_index(out->rooms[r], x, z);
+            for (int down = 0, below; down < 16 && (below = room_below(out->rooms[r], k, x - out->rooms[r].x, z - out->rooms[r].z)) != kNoRoom; ++down) {
+                r = below;
+                k = plain_index(out->rooms[r], x, z);
+            }
+            Room& R = out->rooms[r];
+            if (R.floor[k] != kWall && std::abs(floor_y(R, k, x - R.x & 1023, z - R.z & 1023) - rd<int32_t>(it, tomb::ITEM_POS_Y)) <= 2 * kClick && R.danger[k] == kNoDanger)
+                R.danger[k] = kSpikes;
+        }
+    }
+}
+
+uint32_t dangers_seen(const Level& L) {
+    uint32_t bits = 0;
+    for (const Room& R : L.rooms)
+        for (int k = 0; k < R.sectors() && !R.twin; ++k)
+            if (R.seen[k] && R.danger[k] != kNoDanger) bits |= 1u << R.danger[k];
+    return bits;
 }
 
 uint32_t secrets_seen(const Level& L) {
@@ -724,6 +761,9 @@ const Rgb kHole = {0.12f, 0.11f, 0.10f};
 const Rgb kSecretFloor = {0.98f, 0.70f, 0.16f};      // mixed into the floor's own: still to be found
 const Rgb kFoundFloor = {0.46f, 0.78f, 0.42f};       // hers already
 constexpr float kSecretMix = 0.42f;                   // so much of it
+const Rgb kDeadlyFloor = {0.93f, 0.10f, 0.05f};
+const Rgb kSpikesFloor = {0.62f, 0.24f, 0.86f};
+constexpr float kDangerMix = 0.62f;
 Rgb mix(Rgb a, Rgb b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
 const Rgb kWallCol = {0.98f, 0.93f, 0.80f};
 
@@ -865,6 +905,9 @@ Rgb kind_colour(const Mark& m) {
     }
 }
 
+// Doors and trapdoors. Red is a door she cannot get through; a shut trapdoor is a floor like any other, and on a floor red is what kills.
+Rgb door_colour(const Mark& m) { return m.done ? kOpenCol : mark_locked(m) && m.kind == kMarkDoor ? kLockCol : kShutCol; }
+
 // The glyphs, s = the badge radius.
 void glyph_keyhole(uint32_t* pix, int w, int h, double cx, double cy, double s, Rgb c, float a) {
     disc(pix, w, h, cx, cy - 0.20 * s, 0.25 * s, c, a);
@@ -981,9 +1024,18 @@ void lock_glyph(uint32_t* pix, int w, int h, double cx, double cy, double s, uin
 void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, const Mark& m, float alpha) {
     const bool spent = m.kind == kMarkLever ? m.used : m.done;
     const Rgb c = spent ? kDoneCol : kind_colour(m);
-    if (m.kind == kMarkDoor || m.kind == kMarkHatch) {
+    if (m.kind == kMarkHatch) {
+        // A trapdoor seen on its own (the key): a small frame.
+        const double r = s * 0.8;
+        const double k[5][2] = {{-r, -r}, {r, -r}, {r, r}, {-r, r}, {-r, -r}};
+        for (const bool ink : {true, false})
+            for (int i = 0; i < 4; ++i)
+                seg(pix, w, h, cx + k[i][0], cy + k[i][1], cx + k[i + 1][0], cy + k[i + 1][1], std::max(1.6, s * 0.28) + (ink ? 2.0 : 0.0), ink ? kInk : door_colour(m), alpha);
+        return;
+    }
+    if (m.kind == kMarkDoor) {
         // A door seen on its own (the key): a short bar, and the lock's badge on it when it is locked.
-        const Rgb bc = m.done ? kOpenCol : (mark_locked(m) ? kLockCol : kShutCol);
+        const Rgb bc = door_colour(m);
         seg(pix, w, h, cx - s * 1.1, cy, cx + s * 1.1, cy, std::max(4.0, s * 0.62), kInk, 0.85f * alpha);
         seg(pix, w, h, cx - s * 1.1, cy, cx + s * 1.1, cy, std::max(2.5, s * 0.40), bc, (m.done ? 0.7f : 1.f) * alpha);
         if (mark_locked(m) && m.lock != kLockOther) {
@@ -993,10 +1045,11 @@ void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, cons
         return;
     }
     if (m.kind == kMarkFloor) {
-        const Rgb col = mix(kSand, m.done ? kFoundFloor : kSecretFloor, kSecretMix);
+        const Rgb col = m.lock ? mix(kSand, m.lock == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix) : mix(kSand, m.done ? kFoundFloor : kSecretFloor, kSecretMix);
         const double p[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
         shape(pix, w, h, cx, cy, s, p, 4, col, alpha);
-        return letter_s(pix, w, h, cx, cy, s * 1.4, 0.0, kInk, 0.6f * alpha);
+        if (!m.lock) letter_s(pix, w, h, cx, cy, s * 1.4, 0.0, kInk, 0.6f * alpha);
+        return;
     }
     if (m.kind == kMarkItem && m.sub == kItemSecret) return star(pix, w, h, cx, cy, s, c, alpha);
     if (m.kind == kMarkItem) {
@@ -1079,7 +1132,7 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
             const float la = std::max(0.45f, layer_alpha(std::abs(m.y - v.lara_y)));
             if (door) {
                 // A bar across the doorway (along the door's face), a square for a hatch in the floor or ceiling.
-                const Rgb bc = m.done ? kOpenCol : (mark_locked(m) ? kLockCol : kShutCol);
+                const Rgb bc = door_colour(m);
                 const double th = m.yaw * (2.0 * kPi / 65536.0);
                 const double half = std::max(s * 1.1, S * 0.46);
                 const double t = clampf(static_cast<float>(S * 0.16), 3.f, static_cast<float>(s * 0.75));
@@ -1118,7 +1171,7 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
                     }
                 }
                 if (mark_locked(m) && m.lock != kLockOther) {
-                    badge(pix, w, h, px, py, s * 0.78, kLockCol, la);
+                    badge(pix, w, h, px, py, s * 0.78, bc, la);
                     lock_glyph(pix, w, h, px, py, s * 0.78, m.lock, la);
                 }
             } else {
@@ -1126,7 +1179,7 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
             }
             // Just found: two rings going out from it.
             if (m.found_ms && v.now_ms - m.found_ms < kPingMs) {
-                const Rgb c = door ? (mark_locked(m) ? kLockCol : kShutCol) : kind_colour(m);
+                const Rgb c = door ? door_colour(m) : kind_colour(m);
                 for (int r = 0; r < 2; ++r) {
                     const double f = (static_cast<double>(v.now_ms - m.found_ms) - r * 350.0) / (kPingMs - 350.0);
                     if (f < 0.0 || f > 1.0) continue;
@@ -1192,6 +1245,9 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         const uint8_t secret = v.secrets ? R.secret[c.idx] : kNoSecret;
         Rgb whole = R.water ? kWater : kSand;
         if (secret != kNoSecret) whole = mix(whole, L.secrets_found >> secret & 1 ? kFoundFloor : kSecretFloor, kSecretMix);
+        const uint8_t danger = v.dangers ? R.danger[c.idx] : uint8_t(kNoDanger);
+        // (over the colour of dry floor also in water: with the blue, the red would be the other's purple)
+        if (danger != kNoDanger) whole = mix(kSand, danger == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix);
         const Rgb base = hole ? kHole : whole;
         const float fa = la * (hole ? 0.55f : 0.96f);
         const Shape* const shape = R.shape_of(c.idx);
