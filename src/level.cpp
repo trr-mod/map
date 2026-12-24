@@ -265,11 +265,11 @@ void tick(int radius) {
             read_items(l);
             const bool fresh = timer < kFreshTicks;
             const char* const from = fresh ? nullptr : restore(l, timer);
-            if (from) trmap::find_marks(l, 0);
             trml::log("level %d: %d rooms, %zu markers; %s, %d sectors seen", number, count, l.marks.size(),
                       fresh ? "from its beginning" : from ? from : "no file yet", trmap::count_seen(l));
             g_level = std::move(l);
-            update_marks(g_level);
+            update_marks(g_level);       // (first: things are not found through a shut trapdoor)
+            if (from) trmap::find_marks(g_level, 0);
             if (fresh) save();           // (an older game's file must not come back with a save of this one)
         } else {
             trml::log("level %d: its %d rooms cannot be read: no map here", number, count);
@@ -322,10 +322,14 @@ void tick(int radius) {
     }
     if (++g_marks_ticks >= kMarksTicks) {
         g_marks_ticks = 0;
-        changed |= update_marks(g_level);
-        if (!g_level.rooms.empty() && read_items(g_level)) {
-            trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u);   // (an enemy has dropped it, or his snowmobile is hers now)
+        if (update_marks(g_level)) {
             changed = true;
+            g_refresh_ticks = kRefreshTicks;     // (a door that has just shut is a wall from the next tick on)
+        }
+        if (!g_level.rooms.empty()) {
+            changed |= read_items(g_level);
+            // An enemy has dropped something, his snowmobile is hers now, a trapdoor has opened.
+            if (trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u)) g_dirty = changed = true;
         }
     }
     publish(p, changed);

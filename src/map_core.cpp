@@ -299,12 +299,14 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
     for (int a = 0; a < 36; ++a) {
         const double th = a * (2.0 * kPi / 36.0);
         const double sx = std::sin(th), sz = std::cos(th);
-        int r = room;
+        int r = r0;
         for (int d = 0; d <= radius; d += kClick) {
             const int px = x + static_cast<int>(std::lround(sx * d));
             const int pz = z + static_cast<int>(std::lround(sz * d));
-            int rr = r, k = 0;
-            if (!locate(L, px, probe, pz, &rr, &k)) break;
+            // Level sight goes from room to room through openings in the walls only. A hole in a step before her, or in a low ceiling, is
+            // seen from this side of it: what is in the room below or above is behind the step.
+            int rr = r, k = engine_index(L.rooms[r], px, pz);
+            if (L.rooms[r].door[k] >= 0 && !locate(L, px, probe, pz, &rr, &k)) break;
             Room& R = L.rooms[rr];
             if (R.floor[k] == kWall) break;
             r = rr;
@@ -539,6 +541,7 @@ uint32_t secrets_seen(const Level& L) {
 
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding) {
     std::vector<Mark> next;
+    out->slabs.clear();
     if (rooms && items && count == static_cast<int>(out->rooms.size())) {
         for (int i = 0; i < count; ++i) {
             if (out->rooms[i].twin) continue;
@@ -549,6 +552,8 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
                 int sub = 0;
                 m.object = rd<int16_t>(it, tomb::ITEM_OBJECT);
                 m.kind = static_cast<uint8_t>(mark_kind(m.object, &sub));
+                if (m.object == tomb::now->slab && (rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) == 0)
+                    out->slabs.push_back({rd<int32_t>(it, tomb::ITEM_POS_X), rd<int32_t>(it, tomb::ITEM_POS_Y), rd<int32_t>(it, tomb::ITEM_POS_Z)});
                 if (loose(m) && (rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) != tomb::ITEM_STATUS_MASK) {
                     m.item = idx;
                     m.sub = static_cast<uint8_t>(sub);
@@ -583,21 +588,68 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
     return true;
 }
 
+// Is the block of (x, z) covered between the heights `top` and `bottom` (y grows downward) by a shut trapdoor or a slab? As in the game, a
+// trapdoor covers its own block and the one it faces.
+static bool covered(const Level& L, int x, int z, int top, int bottom) {
+    const auto between = [&](int y) { return y >= top - kClick / 2 && y <= bottom - kClick / 2; };
+    const int bx = x >> 10, bz = z >> 10;
+    for (const Mark& m : L.marks) {
+        if (m.kind != kMarkHatch || m.done || m.hidden || !between(m.y)) continue;
+        const int side = (m.yaw + 0x2000) >> 14 & 3;     // north, east, south, west
+        const int cx = m.x >> 10, cz = m.z >> 10;
+        if ((bx == cx && bz == cz) || (bx == cx + (side == 1) - (side == 3) && bz == cz + (side == 0) - (side == 2))) return true;
+    }
+    for (const Level::Slab& s : L.slabs)
+        if (s.x >> 10 == bx && s.z >> 10 == bz && between(s.y)) return true;
+    return false;
+}
+
+// Has she seen the place of a thing (not of a door)? False in `known` when it has none: it is in a wall.
+static bool place_seen(const Level& L, const Mark& m, bool* known) {
+    *known = false;
+    const int n = static_cast<int>(L.rooms.size());
+    if (m.room < 0 || m.room >= n) return false;
+    const auto sector = [&](int r) {                     // -1: none
+        const Room& R = L.rooms[r];
+        const int xi = (m.x - R.x) >> 10, zi = (m.z - R.z) >> 10;
+        if (xi < 0 || xi >= R.nx || zi < 0 || zi >= R.nz) return -1;
+        const int k = zi + xi * R.nz;
+        return R.floor[k] == kWall || R.door[k] >= 0 ? -1 : k;
+    };
+    const int own = sector(m.room);
+    if (own < 0) return false;
+    *known = true;
+    if (L.rooms[m.room].seen[own]) return true;
+    // Through the openings above it, then those below it.
+    for (const bool up : {true, false}) {
+        int r = m.room, k = own;
+        for (int hops = 0; hops < 8; ++hops) {
+            const Room& R = L.rooms[r];
+            const int next = up ? room_above(R, k, m.x - R.x, m.z - R.z) : room_below(R, k, m.x - R.x, m.z - R.z);
+            if (next == kNoRoom || next >= n || (k = sector(next)) < 0) break;
+            r = next;
+            const int y = floor_y(L.rooms[r], k, 512, 512);
+            if (std::abs(y - m.y) > 6 * kClick || covered(L, m.x, m.z, std::min(y, m.y), std::max(y, m.y))) break;
+            if (L.rooms[r].seen[k]) return true;
+        }
+    }
+    return false;
+}
+
 int find_marks(Level& L, uint32_t now_ms) {
     int added = 0;
     for (Mark& m : L.marks) {
         if (m.found) continue;
-        // Explored floor in the block of 3 x 3 sectors round it, not far above or below it: for a door that is either
-        // side of it, for a lever or keyhole the floor in front of it (walls are a whole sector thick). An item or a vehicle is on its own.
+        bool known = false, hit = false;
+        if (m.kind != kMarkDoor && m.kind != kMarkHatch) hit = place_seen(L, m, &known);
+        // A door: explored floor in the block of 3 x 3 sectors round it, not far above or below it: that is either side of it.
         const int cx = m.x >> 10, cz = m.z >> 10;
-        const int far = loose(m) ? 0 : 1;
-        bool hit = false;
         for (const Room& R : L.rooms) {
-            if (R.twin || hit) continue;
+            if (known || R.twin || hit) continue;
             const int x0 = R.x >> 10, z0 = R.z >> 10;
             if (cx + 1 < x0 || cx - 1 >= x0 + R.nx || cz + 1 < z0 || cz - 1 >= z0 + R.nz) continue;
-            for (int dx = -far; dx <= far && !hit; ++dx)
-                for (int dz = -far; dz <= far && !hit; ++dz) {
+            for (int dx = -1; dx <= 1 && !hit; ++dx)
+                for (int dz = -1; dz <= 1 && !hit; ++dz) {
                     const int xi = cx + dx - x0, zi = cz + dz - z0;
                     if (xi < 0 || xi >= R.nx || zi < 0 || zi >= R.nz) continue;
                     const int k = zi + xi * R.nz;
@@ -629,12 +681,13 @@ int count_seen(const Level& L) {
     return n;
 }
 
-// File: "TRRM", version 2, level number, level hash, room count (each uint32), then for every room uint16 nx, uint16
-// nz and its seen bits (index k at byte k / 8, bit k % 8); then (version 2) uint32 marker count and for each marker
-// uint16 item, uint16 object (as read with the level), uint8 bits (1 found, 2 used).
+// File: "TRRM", version 3, level number, level hash, room count (each uint32), then for every room uint16 nx, uint16
+// nz and its seen bits (index k at byte k / 8, bit k % 8); then (from version 2) uint32 marker count and for each marker
+// uint16 item, uint16 object (as read with the level), uint8 bits (1 found, 2 used). Up to version 2 things were found through floors
+// and shut trapdoors as well: of those files only what they say of doors and trapdoors counts, find_marks finds the others again.
 namespace {
 constexpr uint32_t kMagic = 0x4D525254;   // "TRRM"
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
 void put32(std::vector<uint8_t>& v, uint32_t x) {
     for (int b = 0; b < 4; ++b) v.push_back(static_cast<uint8_t>(x >> (8 * b)));
 }
@@ -699,7 +752,7 @@ bool load_seen(Level& L, const uint8_t* data, size_t n) {
         const int kind = mark_kind(object, nullptr);
         for (Mark& m : L.marks)
             if (m.item == item && m.kind == kind) {
-                m.found = (data[off + 4] & 1) != 0;
+                m.found = (data[off + 4] & 1) != 0 && (version >= 3 || kind == kMarkDoor || kind == kMarkHatch);
                 m.used = (data[off + 4] & 2) != 0;
                 m.found_ms = 0;
             }

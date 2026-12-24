@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.7.
+Versione 1.8.
 
 ## Giochi
 
@@ -41,7 +41,7 @@ Tomb Raider III molti riquadri sono divisi in due triangoli ad altezze diverse, 
 
 Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azzurro e arancione nel III. Mentre la mappa è
 aperta il livello resta fermo. La minimappa sta in un angolo durante il gioco e sparisce con i menu e in modalità foto.
-Serrature, incastri, leve e porte compaiono dopo che Lara li ha visti: ciò che si può usare è evidenziato, anche con una freccia sul bordo della minimappa se è lontano.
+Serrature, incastri, leve, porte e oggetti compaiono dopo che Lara li ha visti: non attraverso porte e botole chiuse, muri e pavimenti. Ciò che si può usare è evidenziato, anche con una freccia sul bordo della minimappa se è lontano.
 
 I veicoli hanno un volante come simbolo: motoslitta e motoscafo nel II; kayak, motoscafo, quad, carrello e sottomarino nel III. Il simbolo
 resta dove Lara lascia il veicolo e sparisce mentre lo guida. La motoslitta di un nemico compare quando lui è morto. Si spengono con
@@ -75,7 +75,8 @@ cancellata dopo una settimana; se nel frattempo ricompare, torna anche la mappa.
 ogni salvataggio.
 
 I salvataggi fatti prima della 1.5 non hanno una mappa propria: usano quella che la versione precedente teneva per il livello, se
-c'è, e ne avranno una dal salvataggio successivo.
+c'è, e ne avranno una dal salvataggio successivo. Fino alla 1.7 la mappa segnava anche cose dietro porte e botole chiuse: caricando
+quei salvataggi spariscono da sole, finché Lara non le vede davvero.
 
 ## Lingue
 

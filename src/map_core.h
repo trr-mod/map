@@ -95,6 +95,8 @@ struct Level {
     uint32_t hash = 0;
     std::vector<Room> rooms;
     std::vector<Mark> marks;
+    struct Slab { int x, y, z; };
+    std::vector<Slab> slabs;              // floors that fall when she steps on them, those still there
     uint32_t secrets_found = 0;           // a bit for each: hers already
 };
 
@@ -145,8 +147,9 @@ void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8
 // what she has picked up is gone, what an enemy has dropped is there, and a vehicle is where she left it. `riding`: the item of the
 // one she is on, -1 none: hidden, she is there herself. found is kept. True when anything that is shown is different.
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding = -1);
-// Marks every marker next to explored floor of about its height (an item, a vehicle: on it) as found (`now_ms`: the clock, for the ping; 0 = no
-// ping). Returns how many were new.
+// Marks as found every marker she has seen (`now_ms`: the clock, for the ping; 0 = no ping): the floor it stands on is explored, or
+// that of the opening above or below it, if no shut trapdoor and no slab is in between; a door, a trapdoor: explored floor next to it, of
+// about its height. Returns how many were new.
 int find_marks(Level& L, uint32_t now_ms);
 
 // clear_seen forgets the markers that were found and the levers that were used too.

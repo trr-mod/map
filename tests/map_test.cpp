@@ -191,6 +191,16 @@ static void core_tests() {
         trmap::reveal(T, wx(2, 1), 2048 - 64, wz(2), 2, 2048);
         check(T.rooms[2].seen[2 + 3 * 7] != 0, "a low tunnel: she still sees along it");
     }
+    {   // The hole is in a step two clicks high: she sees that it is there, not the room under the step (a trapdoor may cover it).
+        trmap::Level T = L;
+        trmap::clear_seen(T);
+        T.rooms[1].floor[3 + 2 * 7] = T.rooms[2].ceil[3 + 2 * 7] = -2;
+        trmap::reveal(T, wx(1, 1), 0, wz(3), 1, 3072);
+        check(seen(T, 1, 2, 3) && !seen(T, 2, 2, 3) && seen(T, 1, 3, 3), "a hole in a step: not what is under the step");
+        trmap::clear_seen(T);
+        trmap::reveal(T, wx(2, 1), 2048, wz(3), 2, 3072);
+        check(seen(T, 2, 2, 3) && trmap::count_seen(T) > 3 && !seen(T, 1, 2, 3), "from below: not the room above");
+    }
 
     printf("5. The file\n");
     const int count = trmap::count_seen(L);
@@ -914,6 +924,110 @@ static void dangers_tests() {
     check(part(colour(4), 0) > part(colour(4), 8) + 40 && part(colour(4), 16) > part(colour(4), 8) + 40, "the spikes are purple");
 }
 
+// Behind what is shut. Rooms 0 and 1 with a door between; two holes in room 1's floor, room 2 four clicks below. Items: 0 a trapdoor
+// over both holes, 1 and 2 medipacks under them, 3 one under the floor beside them, 4 a lever just behind the door, 5 the door, 6 a
+// medipack in room 1, 7 nothing yet.
+static void shut_tests() {
+    const int16_t hatch = first_of(trmap::kMarkHatch), lever = first_of(trmap::kMarkLever), door = first_of(trmap::kMarkDoor);
+    const int16_t medipack = item_of(trmap::kItemMedipack);
+    static std::vector<uint8_t> items;
+    const auto item = [&](int i) { return items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE; };
+    const auto lay = [&](int i, int object, int room, int xi, int zi, int next, int state = 0) {
+        put<int16_t>(item(i), tomb::ITEM_OBJECT, static_cast<int16_t>(object));
+        put<int16_t>(item(i), tomb::ITEM_ROOM, static_cast<int16_t>(room));
+        put<int32_t>(item(i), tomb::ITEM_POS_X, wx(room, xi));
+        put<int32_t>(item(i), tomb::ITEM_POS_Y, room == 2 ? 1024 : 0);
+        put<int32_t>(item(i), tomb::ITEM_POS_Z, wz(zi));
+        put<int16_t>(item(i), tomb::ITEM_STATE, static_cast<int16_t>(state));
+        put<int16_t>(item(i), tomb::ITEM_NEXT_ITEM, static_cast<int16_t>(next));
+    };
+    const auto mark = [&](int i) {
+        for (const trmap::Mark& m : view().marks)
+            if (m.item == i) return m;
+        return trmap::Mark();
+    };
+    uint8_t opening[tomb::SECTOR_STRIDE];
+    const auto begin = [&](int number, int over_hole, int yaw) {
+        build_level();
+        for (int xi = 1; xi <= 3; ++xi)
+            for (int zi = 1; zi <= 5; ++zi) set_sector(2, xi, zi, 4, 0);
+        for (const int zi : {3, 4}) {
+            set_sector(1, 2, zi, 0, -16, 2, 255);
+            set_sector(2, 2, zi, 4, 0, 255, 1);
+        }
+        memcpy(opening, sector(0, 6, 3), sizeof opening);
+        items.assign(8 * tomb::ITEM_STRIDE, 0);
+        lay(0, over_hole, 1, 2, 3, 4);
+        put<int16_t>(item(0), tomb::ITEM_ROT_Y, static_cast<int16_t>(yaw));
+        lay(1, medipack, 2, 2, 3, 2);
+        lay(2, medipack, 2, 2, 4, 3);
+        lay(3, medipack, 2, 1, 3, -1);
+        lay(4, lever, 1, 1, 3, 6, 1);
+        lay(5, door, 0, 6, 3, -1);
+        lay(6, medipack, 1, 3, 3, -1);
+        for (const auto& [room, first] : {std::pair(0, 5), std::pair(1, 0), std::pair(2, 1), std::pair(3, -1)})
+            put<int16_t>(g_rooms + room * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(first));
+        game_memory(g_rooms, 4, g_fd, items.data());
+        put<int32_t>(g_base, tomb::now->level_number, number);
+        put<int32_t>(g_base, tomb::now->flip_status, 0);
+        g_timer = 0;
+    };
+
+    begin(8, hatch, 0);
+    set_sector(0, 6, 3, trmap::kWall, trmap::kWall);
+    stand(0, wx(0, 5), 0, wz(3));
+    ticks(20);
+    check(mark(5).found && !mark(4).found && !mark(6).found, "a shut door: she sees it, not the lever and the medipack behind it");
+    memcpy(sector(0, 6, 3), opening, sizeof opening);
+    put<int16_t>(item(5), tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
+    ticks(12);
+    check(mark(4).found && mark(6).found, "it opens: there they are, at once");
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks(20);
+    check(seen(view(), 1, 2, 3) && seen(view(), 1, 2, 4) && !mark(1).found && !mark(2).found, "a shut trapdoor: nothing under either of its blocks");
+    check(!mark(3).found, "nor under the floor");
+    {   // What earlier versions had found through it is dropped; the doors stay.
+        trmap::Level L = view(), M = L;
+        for (trmap::Mark& m : L.marks) m.found = m.used = true;
+        std::vector<uint8_t> f = trmap::save_seen(L);
+        const auto after = [&](int i) {
+            for (const trmap::Mark& m : M.marks)
+                if (m.item == i) return m;
+            return trmap::Mark();
+        };
+        check(trmap::load_seen(M, f.data(), f.size()) && after(3).found, "a map of this version: as it was saved");
+        f[4] = 2;
+        check(trmap::load_seen(M, f.data(), f.size()) && !after(3).found && !after(1).found && after(5).found && after(4).used, "of an earlier one: found again");
+        trmap::find_marks(M, 0);
+        check(after(4).found && after(6).found && !after(1).found && !after(3).found, "but only what she has seen");
+    }
+    put<int16_t>(item(0), tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
+    ticks(10);
+    check(mark(1).found && mark(2).found && !mark(3).found, "the trapdoor opens: what is under it, while she stands still");
+    stand(2, wx(2, 2), 1024, wz(3));
+    ticks();
+    check(mark(3).found, "down there: the last one too");
+
+    begin(9, hatch, 0x4000);                            // over (2, 3) and the floor east of it
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks(20);
+    check(!mark(1).found && mark(2).found, "turned the other way: only one of the holes is covered");
+
+    begin(10, tomb::now->slab, 0);
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks(20);
+    check(!mark(1).found && mark(2).found, "a floor that falls covers its own block");
+    put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_MASK);
+    ticks(10);
+    check(mark(1).found, "it has fallen: what was under it");
+
+    begin(11, hatch, 0);                                // from below: what lies on the trapdoor
+    lay(6, medipack, 1, 2, 3, -1);
+    stand(2, wx(2, 1), 1024, wz(3));
+    ticks(20);
+    check(mark(1).found && !mark(6).found, "nor through it from below");
+}
+
 // ---- the map and the saved games ----
 // A game of our own that saves: save_data as the game has it, 32 slots, and a function that fills one as the game's does.
 
@@ -1234,6 +1348,15 @@ static void floors(const char* dll, int count, char** files) {
             if (m.kind == trmap::kMarkVehicle) ++vehicles, shown += trmap::mark_shown(m);
         if (vehicles) printf("%s: %d vehicles, %d shown\n", strrchr(files[i], '\\') + 1, vehicles, shown);
         CHECK(vehicles == shown);
+        // And so is everything else (but for a few doors and trapdoors high above any floor).
+        trmap::read_marks(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data(), &all);
+        trmap::read_items(p.rooms.data(), p.room_count, p.items.data(), &all);
+        trmap::find_marks(all, 0);
+        int lost = 0;
+        for (const trmap::Mark& m : all.marks)
+            if (!m.found && !all.rooms[m.room].twin && m.kind != trmap::kMarkDoor && m.kind != trmap::kMarkHatch) ++lost, printf("  item %d (object %d, kind %d) in room %d is never found\n", m.item, m.object, m.kind, m.room);
+        printf("%s: %zu markers, %d never found; %zu slabs\n", strrchr(files[i], '\\') + 1, all.marks.size(), lost, all.slabs.size());
+        CHECK(!lost);
         all_vehicles += vehicles;
         trmap::read_floors(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data(), &all);
         int deadly = 0, spiked = 0, spikes = 0;
@@ -1338,5 +1461,6 @@ int main(int argc, char** argv) {
     items_tests();
     secrets_tests();
     dangers_tests();
+    shut_tests();
     return finish();
 }
