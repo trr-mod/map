@@ -24,10 +24,18 @@ constexpr uint32_t ROOM_FLAGS     = 0x66;         // uint16, bit 0 = water; III:
 // SECTOR. Heights in clicks of 256 units; floor -127 = a wall. A shut door makes its sectors walls until it opens.
 constexpr uint32_t SECTOR_STRIDE   = 0x0C;
 constexpr uint32_t SECTOR_FD_INDEX = 0x00;        // uint16 into the floor data, 0 = none
+constexpr uint32_t SECTOR_BOX      = 0x04;        // uint16: its box (BOX), NO_BOX none
 constexpr uint32_t SECTOR_PIT      = 0x08;        // uint8: the room below, 255 none
 constexpr uint32_t SECTOR_FLOOR    = 0x09;        // int8
 constexpr uint32_t SECTOR_SKY      = 0x0A;        // uint8: the room above
 constexpr uint32_t SECTOR_CEILING  = 0x0B;        // int8
+// BOX: the floor in rectangles, with those next to each: how the game finds the way for whoever moves, and for its currents.
+constexpr uint32_t BOX_STRIDE      = 0x14;        // int32 z0, z1, x0, x1 (I: world units; II: blocks, z1 and x1 being the first past it)
+constexpr uint32_t BOX_OVERLAP     = 0x12;        // int16, its low 14 bits: where in the overlaps the boxes next to it begin
+constexpr int      NO_BOX          = 0x7FF;
+// FIXED_CAMERA. A current pushes her to one of these.
+constexpr uint32_t CAMERA_STRIDE   = 0x10;        // int32 x, y, z
+constexpr uint32_t CAMERA_BOX      = 0x0E;        // int16: the box it is in
 // ITEM
 constexpr uint32_t ITEM_STRIDE    = 0xE50;
 constexpr uint32_t ITEM_OBJECT    = 0x10;         // int16
@@ -41,6 +49,7 @@ constexpr uint32_t ITEM_ROT_Y     = 0x66;         // int16: 65536 = 360 degrees,
 constexpr uint32_t ITEM_FLAGS     = 0x1E4;        // uint16
 constexpr uint16_t ITEM_STATUS_MASK = 0x06;       // 0 not active yet, 2 active, 4 done, 6 invisible
 constexpr uint16_t ITEM_STATUS_ACTIVE = 0x02;
+constexpr uint16_t ITEM_STATUS_DONE = 0x04;
 // OBJECT_INFO, ANIM: an item starts in the state of its object's first animation.
 constexpr uint32_t OBJECT_STRIDE     = 0x900;
 constexpr uint32_t OBJECT_ANIM_INDEX = 0x48;      // int16
@@ -65,6 +74,15 @@ struct Marked {
     uint8_t sub;                   // keyholes, puzzle slots: which key or piece fits the first (0..3), the next one the
 };                                 // next; levers: 1 = under water; items: an ItemSort
 
+// Traps that stay where they are: not what rolls or comes after her, nor the spikes, which Game::spikes says.
+enum TrapSort : uint8_t { kTrapFixed = 0, kTrapOnce = 1,      // (this one is spent when it is done: what falls on her)
+                          kTrapLane = 2 };                    // back and forth, from wall to wall, the way it faces
+struct Trap {
+    int16_t first, count;
+    uint8_t sort;
+    int8_t not_in = 0;             // a level where the object is something else, 0 = none
+};
+
 struct Game {
     uint32_t bit;                  // TRML_GAME_TR1...
     uint32_t lara_item;            // ITEM*, null between levels
@@ -88,51 +106,69 @@ struct Game {
     uint32_t vehicle;              // int16: the item she rides, -1 none; 0 = the game has no vehicles
     uint32_t secrets;              // uint16: a bit for each secret she has found, set by the floor she steps on (a trigger with
                                    // action 10); 0 = the game's secrets are things to pick up (its files have such floors, that do nothing)
+    uint32_t cameras;              // FIXED_CAMERA*
+    uint32_t boxes;                // BOX*; 0 = its currents push her straight to their camera. In the others she goes by the boxes,
+    uint32_t overlaps;             // uint16*: box numbers, the last one of a box with bit 15
+    uint32_t fly_zones;            // int16*[2], by the flip map: a number for each box, the same for those a swimmer can go between
+    uint32_t box_count;            // int32
+    uint32_t calculate_target;     // int (int32 to[3], ITEM*, LOT*): where the game works out her way; only for the tests as well
     int swim_depth;                // water up to here she wades through, deeper she swims; 0 = in any water
     bool triangles;                // a floor or ceiling can be two triangles, and GetFloor goes by its lowest or highest corner
     int object_count;
     int16_t key1, puzzle1;         // what she carries: four of each
     int16_t puzzle_hole1, puzzle_done1;   // the four slots, and what they become once filled
     int16_t spikes;                // they kill her if she falls on them, or runs into them
-    int16_t slab;                  // a floor that falls when she steps on it, until then she cannot look through it
+    int16_t slab, slabs;           // floors that fall when she steps on them, until then she cannot look through them: the first, how many
     int16_t gong;                  // a keyhole of sorts: nothing in it says that it has been struck; 0 = the game has none
     Marked marked[24];
+    Trap traps[24];
     const char* level_names[28];   // in the game's TEXT\<language>\STRINGS.TXT, by level number
 };
 
 inline constexpr Game TR1 = {
     TRML_GAME_TR1, 0x33EA90, 0x105AB8, 0x4F4BD0, 0x420C30, 0x420D68, 0x420A60, 0x420D64, 0x420D78, 0x420D80, 0x420DA0,
-    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, 0, 0x4F4BE4, 0, false, 191, 129, 110, 118, 122, 37, 35, 0,
+    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, 0, 0x4F4BE4, 0x420CA8, 0x420D40, 0x420D48, 0x420D50, 0x420D60, 0x2D50, 0, false, 191, 129, 110, 118, 122, 37, 35, 1, 0,
     {{137, 4, kMarkKeyhole, 0}, {118, 4, kMarkPuzzle, 0}, {122, 4, kMarkPuzzle, 0},
      {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0},
      {129, 4, kMarkItem, kItemKey}, {110, 4, kMarkItem, kItemPiece}, {126, 1, kMarkItem, kItemPiece}, {141, 3, kMarkItem, kItemPiece},   // (126 the lead bar, 143 the Scion)
      {93, 2, kMarkItem, kItemMedipack}, {84, 4, kMarkItem, kItemWeapon}, {89, 3, kMarkItem, kItemAmmo}},
+    // swinging blade; darts; slamming doors; sword of Damocles; hammer of Thor; lightning; falling ceiling; lava; flames
+    {{36, 1, kTrapFixed}, {40, 1, kTrapFixed}, {42, 1, kTrapFixed}, {43, 1, kTrapOnce}, {44, 1, kTrapFixed}, {46, 1, kTrapFixed}, {53, 1, kTrapOnce},
+     {177, 1, kTrapFixed}, {179, 1, kTrapFixed}},
     {"LVL_GYM", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3A", "LVL_LEVEL3B", "LVL_LEVEL4", "LVL_LEVEL5", "LVL_LEVEL6",
      "LVL_LEVEL7A", "LVL_LEVEL7B", "LVL_LEVEL8A", "LVL_LEVEL8B", "LVL_LEVEL8C", "LVL_LEVEL10A", "LVL_LEVEL10B",
      "LVL_LEVEL10C", "LVL_EGYPT", "LVL_CAT", "LVL_END", "LVL_END2"}};
 
 inline constexpr Game TR2 = {
     TRML_GAME_TR2, 0x37CBB0, 0x15F208, 0x532D2C, 0x434D30, 0x45EEE0, 0x434B58, 0x434E1C, 0x532700, 0x45EEE8, 0x45EF00,
-    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, 0x37CA28, 0, 730, false, 265, 193, 174, 182, 186, 59, 55, 226,
+    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, 0x37CA28, 0, 0x434E88, 0x434DE0, 0x434DF0, 0x434E00, 0x434E18, 0x47E0, 730, false, 265, 193, 174, 182, 186, 59, 55, 3, 226,
     {{201, 4, kMarkKeyhole, 0}, {226, 1, kMarkKeyhole, 1}, {227, 1, kMarkKeyhole, 1},   // (the gong and the detonator: the second key)
      {182, 4, kMarkPuzzle, 0}, {186, 4, kMarkPuzzle, 0},
      {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0},
      {193, 4, kMarkItem, kItemKey}, {174, 4, kMarkItem, kItemPiece}, {205, 2, kMarkItem, kItemPiece}, {149, 2, kMarkItem, kItemMedipack},
      {135, 7, kMarkItem, kItemWeapon}, {143, 6, kMarkItem, kItemAmmo}, {151, 1, kMarkItem, kItemFlares}, {190, 3, kMarkItem, kItemSecret},   // (190: the dragons)
      {13, 2, kMarkVehicle, 0}},   // snowmobile, motorboat. (An enemy's snowmobile is a 51, and a 13 once he is dead.)
+    // sandbag; darts; slamming doors; propeller, saw, hook; falling ceiling; rolling spindle; blades in a wall, in a statue; icicles;
+    // springboard; spikes that come down; fans; swinging box; mine
+    {{58, 1, kTrapFixed}, {62, 1, kTrapFixed}, {64, 1, kTrapFixed}, {76, 3, kTrapFixed}, {79, 1, kTrapOnce}, {80, 1, kTrapLane}, {81, 2, kTrapFixed},
+     {84, 1, kTrapOnce}, {86, 2, kTrapFixed}, {94, 3, kTrapFixed}, {222, 1, kTrapOnce}},
     {"LVL_ASSAULT", "LVL_WALL", "LVL_BOAT", "LVL_VENICE", "LVL_OPERA", "LVL_RIG", "LVL_PLATFORM", "LVL_UNWATER", "LVL_KEEL",
      "LVL_LIVING", "LVL_DECK", "LVL_SKIDOO", "LVL_MONASTRY", "LVL_CATACOMB", "LVL_ICECAVE", "LVL_EMPRTOMB", "LVL_FLOATING",
      "LVL_XIAN", "LVL_HOUSE", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3", "LVL_LEVEL4", "LVL_LEVEL5"}};
 
 inline constexpr Game TR3 = {
     TRML_GAME_TR3, 0x3D6AD0, 0x1B882C, 0x594E28, 0x495E30, 0x496D00, 0x495C58, 0x495EB8, 0x4C0D28, 0x4C0D30, 0x4C0D40,
-    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, 0x3D6948, 0x594E3C, 730, true, 376, 224, 205, 213, 217, 87, 83, 0,
+    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, 0x3D6948, 0x594E3C, 0x496CE8, 0, 0, 0, 0, 0, 730, true, 376, 224, 205, 213, 217, 87, 83, 3, 0,
     {{232, 4, kMarkKeyhole, 0}, {295, 1, kMarkKeyhole, 1},    // (the detonator in Nevada: the second key)
      {213, 4, kMarkPuzzle, 0}, {217, 4, kMarkPuzzle, 0},
      {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0},
      {224, 4, kMarkItem, kItemKey}, {205, 4, kMarkItem, kItemPiece}, {236, 2, kMarkItem, kItemPiece}, {240, 4, kMarkItem, kItemPiece},   // (240: the artefacts)
      {176, 2, kMarkItem, kItemMedipack}, {160, 8, kMarkItem, kItemWeapon}, {169, 7, kMarkItem, kItemAmmo}, {178, 1, kMarkItem, kItemFlares},
      {14, 4, kMarkVehicle, 0}, {19, 1, kMarkVehicle, 0}},   // kayak, boat, quad bike, mine cart; the UPV. (18 is a gun that stays where it is.)
+    // electric wire, tripwire; swinging blade; darts; slamming doors; hook; falling ceiling; rolling spindle; blades in a wall; icicles;
+    // spikes that come down; propeller (in the meteorite's cavern it is the meteorite), fan, stamper; electric field
+    {{67, 2, kTrapFixed}, {86, 1, kTrapFixed}, {91, 1, kTrapFixed}, {94, 1, kTrapFixed}, {106, 1, kTrapFixed}, {107, 1, kTrapOnce}, {108, 1, kTrapLane},
+     {111, 1, kTrapFixed}, {113, 1, kTrapOnce}, {116, 1, kTrapFixed}, {119, 1, kTrapFixed, 19}, {120, 2, kTrapFixed}, {292, 1, kTrapFixed}},
     {"LVL_HOUSE", "LVL_JUNGLE", "LVL_TEMPLE", "LVL_QUADCHAS", "LVL_TONYBOSS", "LVL_SHORE", "LVL_CRASH", "LVL_RAPIDS",
      "LVL_TRIBOSS", "LVL_ROOFS", "LVL_SEWER", "LVL_TOWER", "LVL_OFFICE", "LVL_NEVADA", "LVL_COMPOUND", "LVL_AREA51",
      "LVL_ANTARC", "LVL_MINES", "LVL_CITY", "LVL_CHAMBER", "LVL_STPAUL", "LVL_SCOTLAND", "LVL_WILLSDEN", "LVL_CHUNNEL",

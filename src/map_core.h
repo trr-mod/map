@@ -21,7 +21,7 @@ enum Danger : uint8_t { kNoDanger = 0, kDeadly = 1, kSpikes = 2 };
 // stand (III: to crawl) on, water she wades through or swims in.
 enum Ground : uint8_t { kFloor = 0, kHole = 1, kTight = 2, kWade = 3, kSwim = 4 };
 // Of the floors, in the map's key only, after the dangers.
-enum FloorKey : uint8_t { kKeySlide = 3, kKeyWade = 4, kKeySwim = 5 };
+enum FloorKey : uint8_t { kKeySlide = 3, kKeyWade = 4, kKeySwim = 5, kKeyFlow = 6, kKeyTrap = 7 };
 
 // Tomb Raider III: what a floor or a ceiling is like on either side of a diagonal of its sector (the same on both when it is in
 // one piece), when it is not flat.
@@ -52,6 +52,8 @@ struct Room {
     std::vector<uint8_t> seen;            // 1 = explored
     std::vector<uint8_t> secret;          // the secret that stepping there gives (0..15), kNoSecret = none
     std::vector<uint8_t> danger;          // Danger
+    std::vector<int32_t> flow;            // where a current pushes her: 65536 = 360 degrees, 0 = +z, 0x4000 = +x; -1 = none there
+    std::vector<uint8_t> trap;            // 1 = a trap that stays there (tomb::Trap; not the spikes, that are a Danger)
     std::vector<int32_t> shape;           // number in `shapes`, -1 = none (always, but in Tomb Raider III)
     std::vector<Shape> shapes;
     const Shape* shape_of(int idx) const { return shape[idx] < 0 ? nullptr : &shapes[shape[idx]]; }
@@ -105,12 +107,14 @@ struct Level {
         bool operator==(const Slab&) const = default;
     };
     std::vector<Slab> slabs;              // floors that fall when she steps on them, those still there
+    std::vector<uint32_t> traps;          // the sectors with a Room::trap, room * 65536 + index, in order
     uint32_t secrets_found = 0;           // a bit for each: hers already
 };
 
 // What of all that the map shows.
 struct Show {
     bool marks = false, items = false, secrets = false, vehicles = false, dangers = false;
+    bool letters = true;                  // what is written on the floors: the S, the T, the arrows
     bool any() const { return marks || items || secrets || vehicles || dangers; }
     bool of(const Mark& m) const {
         return m.kind == kMarkVehicle ? vehicles : m.kind != kMarkItem ? marks : m.sub == kItemSecret ? secrets : items;
@@ -121,16 +125,30 @@ struct Show {
 // bits already in `out` (and what read_floors has read) are kept for every room whose grid is the same size (a rebuild after a flip map), the rest
 // start unexplored. False when the data makes no sense; `out` is then unchanged.
 bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out);
-// Reads which floors give a secret and which kill, from the floor data and the spikes among the items: once a level, and again when a
-// flip map swaps its rooms.
-void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
-// The secrets with a floor on the map, a bit for each; the dangers on it, bit 1 << Danger.
+// What the game's currents go by (games.h). No cameras: no currents; no boxes: straight to the camera.
+struct Currents {
+    const uint8_t* cameras = nullptr;
+    const uint8_t* boxes = nullptr;
+    const uint16_t* overlaps = nullptr;
+    const int16_t* zones = nullptr;
+    int box_count = 0;
+};
+// Where a swimmer at (x, z), in box `box`, is pushed to at first on her way to camera `camera`, as the game works it out: from box to box.
+// False when there is no way.
+bool current_target(const Currents& c, int x, int z, int box, int camera, int* to_x, int* to_z);
+// Reads which floors give a secret and which kill, and the currents, from the floor data and the spikes among the items: once a level, and
+// again when a flip map swaps its rooms.
+void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, const Currents& currents, Level* out);
+// The secrets with a floor on the map, a bit for each, also those she has found; the dangers on it, bit 1 << Danger.
 uint32_t secrets_seen(const Level& L);
 uint32_t dangers_seen(const Level& L);
 // What sector `idx` of room `room` is for her. *stand_room, *stand_idx: the sector she would stand on there, for water its bottom.
 Ground ground_at(const Level& L, int room, int idx, int* stand_room, int* stand_idx);
 // Does she slide down that side (0, 1: Shape) of the floor? *dx, *dz: where to, one of the four directions, as the game does it.
 bool slides(const Room& r, int idx, int side, int* dx, int* dz);
+// Where a current pushes her on sector `idx` of room `room`, as Room::flow: that at the bottom of the water. *trap: is there one, at the bottom
+// if she has seen it, or at the surface?
+int flow_at(const Level& L, int room, int idx, bool* trap);
 // The sorts of floors on the map that have a line in its key, bit 1 << FloorKey.
 uint32_t floors_seen(const Level& L);
 // The same number for the same level, whichever halves of its flip-map pairs are in use.
@@ -157,7 +175,7 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
 // floor data `fd` what opens each door and hatch. found / used of a marker for the same item already in out->marks are
 // kept. The live state (done, have, hidden, start_state) is the caller's.
 void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
-// Reads what lies about to be picked up and the vehicles into out->marks, after the others: what is in the rooms' item lists now, so
+// Reads what lies about to be picked up and the vehicles into out->marks, after the others, and the slabs and traps: what is in the rooms' item lists now, so
 // what she has picked up is gone, what an enemy has dropped is there, and a vehicle is where she left it. `riding`: the item of the
 // one she is on, -1 none: hidden, she is there herself. found is kept. True when anything that is shown is different.
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding = -1);
@@ -186,8 +204,9 @@ struct View {
     int lara_x = 0, lara_y = 0, lara_z = 0;
     int lara_yaw = 0;            // 65536 = 360 degrees; 0 = +z (up on the map), 0x4000 = +x (right)
     Show show;                   // draw these markers (under her marker)
-    bool secrets = false;        // the floors that give a secret in another colour, with an S
-    bool dangers = false;        // those that kill in red, those with spikes in purple
+    bool secrets = false;        // the floors that give a secret she has not found yet in another colour, with an S
+    bool dangers = false;        // those that kill in red, those with spikes in purple, a T where there is a trap
+    bool letters = true;         // draw the S, the T and the arrows
     double turn = 0.0;           // the picture will be turned by this (minimap()): so that an S stays upright
     uint32_t now_ms = 0;         // the clock, for the ping of a marker just found
 };
@@ -205,7 +224,7 @@ struct MarkView {
     Show show;
 };
 void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h);
-// One marker's icon at (cx, cy), radius s pixels (the big map's key uses it too).
+// One marker's icon at (cx, cy), radius s pixels (the big map's key uses it too; a floor's letter or arrow only with `have`).
 void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, const Mark& m, float alpha = 1.f);
 // True while some marker's ping is still going (`now_ms`): the minimap keeps drawing until it ends.
 bool marks_pinging(const Level& L, uint32_t now_ms, const Show& show);

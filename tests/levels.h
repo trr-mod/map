@@ -1,6 +1,7 @@
 // A level file of an original game (.PHD, .TR2; Tomb Raider III's too are .TR2) laid out in memory the way the running game has it (src/games.h): only what
 // the map reads.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -14,8 +15,10 @@ template <class T> void put(uint8_t* p, size_t off, T v) { memcpy(p + off, &v, s
 struct LevelFile {
     std::vector<uint8_t> rooms, items;
     std::vector<std::vector<uint8_t>> sectors;
-    std::vector<uint16_t> floor_data;
-    int room_count = 0, item_count = 0;
+    std::vector<uint16_t> floor_data, overlaps;
+    std::vector<uint8_t> cameras, boxes;
+    std::vector<int16_t> zones;              // for swimmers
+    int room_count = 0, item_count = 0, box_count = 0;
     int x = 0, y = 0, z = 0, room = -1;      // where Lara starts
 
     bool load(const char* path) {
@@ -50,7 +53,7 @@ struct LevelFile {
             for (int k = 0; k < nx * nz; ++k) {
                 uint8_t* p = s.data() + static_cast<size_t>(k) * tomb::SECTOR_STRIDE;
                 put(p, tomb::SECTOR_FD_INDEX, get<uint16_t>());
-                skip(2);
+                put(p, tomb::SECTOR_BOX, get<uint16_t>());
                 for (const uint32_t o : {tomb::SECTOR_PIT, tomb::SECTOR_FLOOR, tomb::SECTOR_SKY, tomb::SECTOR_CEILING}) put(p, o, get<uint8_t>());
             }
             put(r, tomb::ROOM_SECTORS, s.data());
@@ -67,14 +70,33 @@ struct LevelFile {
         memcpy(floor_data.data(), d_.data() + at_, floor_data.size() * 2);
         skip(floor_data.size() * 2);
         // meshes, pointers, animations, changes, dispatches, commands, trees, frames, objects, statics, textures, sprites,
-        // sequences, cameras, sound sources
+        // sequences
         // (in TR3 the textures come after the animated ones)
-        for (const size_t size : {2, 4, 32, 6, 8, 2, 4, 2, 18, 32, 20, 16, 8, 16, 16})
+        for (const size_t size : {2, 4, 32, 6, 8, 2, 4, 2, 18, 32, 20, 16, 8})
             if (!third || size != 20) many(size);
-        const size_t boxes = get<uint32_t>();
-        skip(boxes * (second ? 8 : 20));
-        many(2);                              // overlaps
-        skip(boxes * (second ? 20 : 12));     // zones
+        cameras.resize(get<uint32_t>() * size_t(tomb::CAMERA_STRIDE));
+        for (uint8_t& b : cameras) b = get<uint8_t>();
+        many(16);                             // sound sources
+        box_count = static_cast<int>(get<uint32_t>());
+        if (box_count > tomb::NO_BOX) return false;
+        boxes.assign(static_cast<size_t>(box_count) * tomb::BOX_STRIDE, 0);
+        for (int i = 0; i < box_count; ++i) {
+            uint8_t* b = boxes.data() + static_cast<size_t>(i) * tomb::BOX_STRIDE;
+            for (int side = 0; side < 4; ++side) put<int32_t>(b, 4 * side, second ? get<uint8_t>() : get<int32_t>());
+            put(b, 16, get<int16_t>());
+            put(b, tomb::BOX_OVERLAP, get<int16_t>());
+        }
+        overlaps.resize(get<uint32_t>());
+        if (at_ + overlaps.size() * 2 > d_.size()) return false;
+        for (uint16_t& o : overlaps) o = get<uint16_t>();
+        overlaps.resize(std::max<size_t>(overlaps.size(), 0x4000) + 1, 0xFFFF);  // (boxes with nothing next to them: whatever they point to, the game looks at it)
+        const int kinds = second ? 5 : 3;     // of zones, twice (a flip map has its own); the last is the swimmers'
+        zones.resize(static_cast<size_t>(box_count));
+        skip(size_t(2) * box_count * (kinds - 1));
+        for (int16_t& z : zones) z = get<int16_t>();
+        skip(size_t(2) * box_count * kinds);
+        zones.resize(tomb::NO_BOX + 1, -1);
+        boxes.resize(size_t(tomb::NO_BOX + 1) * tomb::BOX_STRIDE, 0);
         many(2);                              // animated textures
         if (third) many(20);
         item_count = static_cast<int>(get<uint32_t>());

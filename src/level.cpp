@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -156,7 +157,21 @@ bool update_marks(trmap::Level& l) {
     return changed;
 }
 
-// What lies about, and the vehicles. True when something that is drawn has changed.
+// The secrets, what kills, the currents.
+void read_floors(trmap::Level& l, const uint8_t* rooms, int count, const uint16_t* floor_data, int flip) {
+    trmap::Currents c;
+    c.cameras = game<const uint8_t*>(tomb::now->cameras);
+    if (tomb::now->boxes) {
+        c.boxes = game<const uint8_t*>(tomb::now->boxes);
+        c.overlaps = game<const uint16_t*>(tomb::now->overlaps);
+        c.zones = game<const int16_t*>(tomb::now->fly_zones + (flip ? 8 : 0));
+        c.box_count = std::min(game<int32_t>(tomb::now->box_count), tomb::NO_BOX);
+        if (!c.boxes || !c.overlaps || !c.zones) c = {};
+    }
+    trmap::read_floors(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), c, &l);
+}
+
+// What lies about, the vehicles, the traps. True when something that is drawn has changed.
 bool read_items(trmap::Level& l) {
     return trmap::read_items(game<const uint8_t*>(tomb::now->rooms), game<int16_t>(tomb::now->room_count), game<const uint8_t*>(tomb::now->items), &l,
                              tomb::now->vehicle ? game<int16_t>(tomb::now->vehicle) : -1);
@@ -259,7 +274,7 @@ void tick(int radius) {
         trmap::Level l;
         l.number = number;
         if (trmap::read_rooms(rooms, count, floor_data, &l)) {
-            trmap::read_floors(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
+            read_floors(l, rooms, count, floor_data, flip);
             l.hash = trmap::level_hash(l);
             trmap::read_marks(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
             read_items(l);
@@ -289,7 +304,7 @@ void tick(int radius) {
         const uint32_t before = trmap::geometry_sig(g_level);
         if (!g_level.rooms.empty() && trmap::read_rooms(rooms, count, floor_data, &g_level) &&
             (flip != g_flip || before != trmap::geometry_sig(g_level))) {
-            if (flip != g_flip) trmap::read_floors(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &g_level);
+            if (flip != g_flip) read_floors(g_level, rooms, count, floor_data, flip);
             g_look = changed = true;
         }
     }

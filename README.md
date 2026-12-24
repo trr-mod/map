@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.9.
+Versione 1.10.
 
 ## Giochi
 
@@ -40,6 +40,10 @@ Il colore di una casella dice che cosa ci fa Lara:
 - **blu scuro**: acqua dove nuota. Nel I è sempre così, perché lì Lara nuota anche nell'acqua bassa;
 - **nero**: un foro; **marrone scuro**: il soffitto è troppo basso per starci.
 
+Su alcune caselle c'è anche un segno: una **freccia** dove Lara scivola, o nell'acqua dove una corrente la spinge (nella direzione che prende
+all'inizio, calcolata come fa il gioco); una **T** dove c'è una trappola che sta ferma al suo posto; una **S** dove c'è un segreto. In ogni
+casella c'è un segno solo: prima la S, poi la T, poi la freccia. Si spengono tutti insieme con "Lettere e frecce", e i colori restano.
+
 | | Tastiera e mouse | Controller |
 |---|---|---|
 | Aprire e chiudere | M (anche Esc per chiudere) | dal menu, "Apri la mappa"; B per chiudere |
@@ -56,11 +60,16 @@ resta dove Lara lascia il veicolo e sparisce mentre lo guida. La motoslitta di u
 "Veicoli" (che nel I non c'è).
 
 I segreti si vedono dopo che Lara ha visto il posto. Nel II sono i draghi, con una stella dorata che sparisce quando li raccoglie. Nel I
-e nel III sono caselle del pavimento: hanno un colore un po' diverso e una S al centro, dorate finché il segreto è da trovare, verdi
-quando è preso. Siccome possono svelare un segreto prima che lo trovi, in partenza sono spenti: si accendono con "Segreti".
+e nel III sono caselle del pavimento, dorate e con una S al centro finché il segreto è da trovare: quando è preso tornano caselle comuni.
+Siccome possono svelare un segreto prima che lo trovi, in partenza sono spenti: si accendono con "Segreti".
 
 I pavimenti che uccidono Lara appena li tocca sono rossi: la lava, ma anche altro, come le rapide della Gola di Madubu. Quelli con i puntoni,
 che la uccidono se ci cade sopra, sono viola. Si spengono con "Pericoli".
+
+La T segna i puntoni e le altre trappole fisse: lame, lanciadardi, porte che si chiudono di colpo, ventole, seghe, trampolini, pavimenti e
+soffitti che crollano, ghiaccioli, campi elettrici, mine. È sul pavimento sotto la trappola; quella dei rulli chiodati copre tutto il loro
+percorso. Sparisce quando la trappola è consumata, per esempio un pavimento già crollato; resta se è solo spenta. Massi, muri chiodati che
+avanzano e altre cose che si spostano non ce l'hanno. Anche la T si spegne con "Pericoli".
 
 Le botole sono una cornice chiara finché sono chiuse, e allora ci si cammina sopra come su ogni pavimento, verde quando sono aperte. Il
 simbolo in mezzo dice che cosa le apre.

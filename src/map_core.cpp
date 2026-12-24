@@ -183,6 +183,10 @@ bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out)
         else R.secret.assign(n, kNoSecret);
         if (keep) R.danger = out->rooms[i].danger;
         else R.danger.assign(n, kNoDanger);
+        if (keep) R.flow = out->rooms[i].flow;
+        else R.flow.assign(n, -1);
+        if (keep) R.trap = out->rooms[i].trap;
+        else R.trap.assign(n, 0);
     }
     out->rooms.swap(next);
     return true;
@@ -359,7 +363,7 @@ namespace {
 // Trigger types (the floor data's trigger entry, bits 8-14) and actions (bits 10-14 of each action word).
 enum { kTrigTrigger = 0, kTrigPad = 1, kTrigSwitch = 2, kTrigKey = 3, kTrigPickup = 4, kTrigHeavy = 5, kTrigAntipad = 6,
        kTrigCombat = 7, kTrigDummy = 8, kTrigAnti = 9, kTrigHeavySwitch = 10, kTrigHeavyAnti = 11, kTrigMonkey = 12 };
-constexpr int kActObject = 0, kActCamera = 1, kActSecret = 10;
+constexpr int kActObject = 0, kActCamera = 1, kActCurrent = 2, kActSecret = 10;
 constexpr int kFloorKills = -1;   // (no action of the game: what each_trigger says of a floor that kills)
 
 // What opens item `target`, from one trigger: its type and (switch, key, pickup) the item that sets it off.
@@ -491,15 +495,136 @@ void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8
     out->marks.swap(next);
 }
 
-void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out) {
+namespace {
+
+struct Box { int z0, z1, x0, x1; };
+Box box_of(const Currents& c, int n) {
+    const uint8_t* b = c.boxes + static_cast<size_t>(n) * tomb::BOX_STRIDE;
+    Box q = {rd<int32_t>(b, 0), rd<int32_t>(b, 4), rd<int32_t>(b, 8), rd<int32_t>(b, 12)};
+    if (tomb::now->bit != TRML_GAME_TR1) q = {q.z0 * kSector, q.z1 * kSector - 1, q.x0 * kSector, q.x1 * kSector - 1};
+    return q;
+}
+
+// From each box the next one on the way to box `to`, -1 = none: as SearchLOT finds them, for one who swims.
+std::vector<int> ways_to(const Currents& c, int to) {
+    std::vector<int> next(c.box_count, -1), queue = {to};
+    std::vector<char> known(c.box_count, 0);
+    known[to] = 1;
+    for (size_t i = 0; i < queue.size(); ++i) {
+        const uint16_t* o = c.overlaps + (rd<uint16_t>(c.boxes + static_cast<size_t>(queue[i]) * tomb::BOX_STRIDE, tomb::BOX_OVERLAP) & 0x3FFF);
+        for (int i_of = 0; i_of < c.box_count; ++i_of, ++o) {
+            const int b = *o & 0x7FF;                              // (a box with nothing next to it has any numbers here)
+            if (b < c.box_count && !known[b] && c.zones[b] == c.zones[to]) {
+                known[b] = 1;
+                next[b] = queue[i];
+                queue.push_back(b);
+            }
+            if (*o & 0x8000) break;
+        }
+    }
+    return next;
+}
+
+// CalculateTarget. The boxes one after the other, as long as she can go straight along one axis: 1, 2 = to +z, -z; 4, 8 = to +x, -x; 15 = not
+// decided yet; 16 = she has to go round a corner.
+bool target_by(const Currents& c, const std::vector<int>& next, int x, int z, int box, int to, int end_x, int end_z, int* to_x, int* to_z) {
+    constexpr int kHalf = kSector / 2;
+    int tx = x, tz = z, free = 15;
+    Box all = box_of(c, box);
+    const auto done = [&] {
+        *to_x = tx;
+        *to_z = tz;
+        return true;
+    };
+    for (int hops = 0; hops <= c.box_count; ++hops) {
+        const Box b = box_of(c, box);
+        const bool in_z = z >= b.z0 && z <= b.z1, in_x = x >= b.x0 && x <= b.x1;
+        if (in_z && in_x) all = b;
+        if (!in_z) {
+            const bool up = z < b.z0;
+            const int way = up ? 1 : 2;
+            if ((free & way) && in_x) {
+                tz = up ? std::max(tz, b.z0 + kHalf) : std::min(tz, b.z1 - kHalf);
+                if (free & 16) return done();
+                all.x0 = std::max(all.x0, b.x0);
+                all.x1 = std::min(all.x1, b.x1);
+                free = way;
+            } else if (free != way) {
+                tz = up ? all.z1 - kHalf : all.z0 + kHalf;
+                if (free != 15) return done();
+                free = 31;
+            }
+        }
+        if (!in_x) {
+            const bool up = x < b.x0;
+            const int way = up ? 4 : 8;
+            if ((free & way) && in_z) {
+                tx = up ? std::max(tx, b.x0 + kHalf) : std::min(tx, b.x1 - kHalf);
+                if (free & 16) return done();
+                all.z0 = std::max(all.z0, b.z0);
+                all.z1 = std::min(all.z1, b.z1);
+                free = way;
+            } else if (free != way) {
+                tx = up ? all.x1 - kHalf : all.x0 + kHalf;
+                if (free != 15) return done();
+                free = 31;
+            }
+        }
+        if (box == to) {
+            const auto within = [&](int v, int lo, int hi) { return v < lo + kHalf ? lo + kHalf : v > hi - kHalf ? hi - kHalf : v; };
+            if (free & 3) tz = end_z;
+            else if (!(free & 16)) tz = within(tz, b.z0, b.z1);
+            if (free & 12) tx = end_x;
+            else if (!(free & 16)) tx = within(tx, b.x0, b.x1);
+            return done();
+        }
+        box = next[box];
+        if (box < 0) return false;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool current_target(const Currents& c, int x, int z, int box, int camera, int* to_x, int* to_z) {
+    const uint8_t* cam = c.cameras + static_cast<size_t>(camera) * tomb::CAMERA_STRIDE;
+    *to_x = rd<int32_t>(cam, 0);
+    *to_z = rd<int32_t>(cam, 8);
+    if (!c.boxes) return true;
+    const int to = rd<int16_t>(cam, tomb::CAMERA_BOX);
+    if (to < 0 || to >= c.box_count || box < 0 || box >= c.box_count) return false;
+    return target_by(c, ways_to(c, to), x, z, box, to, *to_x, *to_z, to_x, to_z);
+}
+
+void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, const Currents& currents, Level* out) {
     if (!rooms || !fd || count != static_cast<int>(out->rooms.size())) return;
     for (Room& R : out->rooms) {
         std::fill(R.secret.begin(), R.secret.end(), kNoSecret);
         std::fill(R.danger.begin(), R.danger.end(), kNoDanger);
+        std::fill(R.flow.begin(), R.flow.end(), -1);
     }
-    each_trigger(rooms, count, fd, [&](int, int, int action, int target, int room, int k) {
+    std::vector<std::vector<int>> ways;                            // (by camera: many floors go to each)
+    each_trigger(rooms, count, fd, [&](int type, int, int action, int target, int room, int k) {
         Room& R = out->rooms[room];
         if (k >= R.sectors() || R.pit[k] != kNoRoom) return;       // (the game goes by the lowest floor: over a hole nothing happens)
+        if (action == kActCurrent && currents.cameras && (type == kTrigTrigger || type == kTrigAnti)) {
+            const int x = R.x + k / R.nz * kSector + 512, z = R.z + k % R.nz * kSector + 512;
+            const uint8_t* cam = currents.cameras + static_cast<size_t>(target) * tomb::CAMERA_STRIDE;
+            int tx = rd<int32_t>(cam, 0), tz = rd<int32_t>(cam, 8);
+            R.flow[k] = -1;
+            if (currents.boxes) {
+                const uint8_t* sectors = rd<const uint8_t*>(rooms + static_cast<size_t>(room) * tomb::ROOM_SIZE, tomb::ROOM_SECTORS);
+                const int box = rd<uint16_t>(sectors + static_cast<size_t>(k) * tomb::SECTOR_STRIDE, tomb::SECTOR_BOX), to = rd<int16_t>(cam, tomb::CAMERA_BOX);
+                if (box >= currents.box_count || to < 0 || to >= currents.box_count) return;
+                if (static_cast<size_t>(target) >= ways.size()) ways.resize(static_cast<size_t>(target) + 1);
+                if (ways[target].empty()) ways[target] = ways_to(currents, to);
+                if (!target_by(currents, ways[target], x, z, box, to, tx, tz, &tx, &tz)) return;
+                // It takes her as fast along x as along z, until she is level with it: where she is a block further on.
+                tx = x + clampi(tx - x, -kSector, kSector);
+                tz = z + clampi(tz - z, -kSector, kSector);
+            }
+            if (tx != x || tz != z) R.flow[k] = static_cast<int32_t>(std::lround(std::atan2(tx - x, tz - z) * (32768 / kPi))) & 0xFFFF;
+        }
         if (action == kFloorKills) R.danger[k] = kDeadly;
         if (action == kActSecret && tomb::now->secrets && target < 16) R.secret[k] = static_cast<uint8_t>(target);
     });
@@ -548,8 +673,59 @@ uint32_t secrets_seen(const Level& L) {
     return bits;
 }
 
+namespace {
+
+// The trap an item is, null = none. (Slabs are traps too, but read_items knows them already.)
+const tomb::Trap* trap_of(int object, int level) {
+    for (const tomb::Trap& t : tomb::now->traps)
+        if (object >= t.first && object < t.first + t.count) return t.not_in && t.not_in == level ? nullptr : &t;
+    return nullptr;
+}
+
+// Adds the sectors where she meets a trap that is at (x, y, z) in `room`: the floor below it, and the surface of the water in between, or
+// that it floats on.
+void add_trap(const Level& L, int room, int x, int y, int z, std::vector<uint32_t>* to) {
+    const int n = static_cast<int>(L.rooms.size());
+    const auto at = [&](int r) { return plain_index(L.rooms[r], x, z); };
+    const auto add = [&](int r) {
+        const int k = at(r);
+        if (L.rooms[r].floor[k] != kWall && L.rooms[r].door[k] < 0) to->push_back(static_cast<uint32_t>(r) << 16 | static_cast<uint32_t>(k));
+    };
+    const auto wet = [&](int r) { return L.rooms[r].water || L.rooms[r].swamp; };
+    if (wet(room) && y - L.rooms[room].ceil[at(room)] * kClick <= 2 * kClick)
+        if (const int above = L.rooms[room].sky[at(room)]; above != kNoRoom && above < n && !wet(above)) add(above);
+    for (int down = 0; down < 16; ++down) {
+        const Room& R = L.rooms[room];
+        const int below = room_below(R, at(room), x - R.x, z - R.z);
+        if (below == kNoRoom || below >= n) break;
+        if (wet(below) && !wet(room)) add(room);
+        room = below;
+    }
+    add(room);
+}
+
+// The same for one that goes back and forth: the whole way, on both sides up to a wall or a step.
+void add_lane(const Level& L, int room, int x, int y, int z, int yaw, std::vector<uint32_t>* to) {
+    const int side = (yaw + 0x2000) >> 14 & 3;     // north, east, south, west
+    const int dx = ((side == 1) - (side == 3)) * kSector, dz = ((side == 0) - (side == 2)) * kSector;
+    for (const int way : {1, -1}) {
+        int r = room, k = 0, height = y;
+        for (int i = way > 0 ? 0 : 1; i < 64; ++i) {
+            const int px = x + dx * way * i, pz = z + dz * way * i;
+            if (!locate(L, px, height - kClick, pz, &r, &k) || L.rooms[r].floor[k] == kWall) break;
+            const int floor = floor_y(L.rooms[r], k, 512, 512);
+            if (std::abs(floor - height) > 2 * kClick) break;
+            height = floor;
+            add_trap(L, r, px, floor, pz, to);
+        }
+    }
+}
+
+}  // namespace
+
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding) {
     std::vector<Mark> next;
+    std::vector<uint32_t> traps;
     const std::vector<Level::Slab> slabs = std::move(out->slabs);
     out->slabs.clear();
     if (rooms && items && count == static_cast<int>(out->rooms.size())) {
@@ -562,9 +738,20 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
                 int sub = 0;
                 m.object = rd<int16_t>(it, tomb::ITEM_OBJECT);
                 m.kind = static_cast<uint8_t>(mark_kind(m.object, &sub));
-                if (m.object == tomb::now->slab && (rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) == 0)
-                    out->slabs.push_back({rd<int32_t>(it, tomb::ITEM_POS_X), rd<int32_t>(it, tomb::ITEM_POS_Y), rd<int32_t>(it, tomb::ITEM_POS_Z)});
-                if (loose(m) && (rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) != tomb::ITEM_STATUS_MASK) {
+                const int status = rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK;
+                const int x = rd<int32_t>(it, tomb::ITEM_POS_X), y = rd<int32_t>(it, tomb::ITEM_POS_Y), z = rd<int32_t>(it, tomb::ITEM_POS_Z);
+                if (m.object >= tomb::now->slab && m.object < tomb::now->slab + tomb::now->slabs && status == 0) {
+                    out->slabs.push_back({x, y, z});
+                    // (she steps on it where it is, whatever is below)
+                    const Room& R = out->rooms[i];
+                    const int k = plain_index(R, x, z);
+                    if (R.floor[k] != kWall && R.door[k] < 0) traps.push_back(static_cast<uint32_t>(i) << 16 | static_cast<uint32_t>(k));
+                }
+                if (const tomb::Trap* t = trap_of(m.object, out->number); t && status != tomb::ITEM_STATUS_MASK && !(t->sort == tomb::kTrapOnce && status == tomb::ITEM_STATUS_DONE)) {
+                    if (t->sort == tomb::kTrapLane) add_lane(*out, i, x, y, z, static_cast<uint16_t>(rd<int16_t>(it, tomb::ITEM_ROT_Y)), &traps);
+                    else add_trap(*out, i, x, y, z, &traps);
+                }
+                if (loose(m) && status != tomb::ITEM_STATUS_MASK) {
                     m.item = idx;
                     m.sub = static_cast<uint8_t>(sub);
                     m.x = rd<int32_t>(it, tomb::ITEM_POS_X);
@@ -579,13 +766,19 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
         }
         std::sort(next.begin(), next.end(), [](const Mark& a, const Mark& b) { return a.item < b.item; });
     }
+    std::sort(traps.begin(), traps.end());
+    traps.erase(std::unique(traps.begin(), traps.end()), traps.end());
+    const bool floors = slabs != out->slabs || traps != out->traps;
+    out->traps.swap(traps);
+    for (Room& R : out->rooms) std::fill(R.trap.begin(), R.trap.end(), uint8_t(0));
+    for (const uint32_t t : out->traps) out->rooms[t >> 16].trap[t & 0xFFFF] = 1;
     const auto first = std::find_if(out->marks.begin(), out->marks.end(), loose);
     const auto same = [](const Mark& a, const Mark& b) {
         if (a.item != b.item || a.object != b.object || a.hidden != b.hidden) return false;
         // (a boat rocks on the water: that is no move)
         return a.hidden || (std::abs(a.x - b.x) < 64 && std::abs(a.y - b.y) < 128 && std::abs(a.z - b.z) < 64 && a.room == b.room);
     };
-    if (std::equal(first, out->marks.end(), next.begin(), next.end(), same)) return slabs != out->slabs;
+    if (std::equal(first, out->marks.end(), next.begin(), next.end(), same)) return floors;
     for (Mark& m : next)
         for (auto o = first; o != out->marks.end(); ++o)
             if (o->item == m.item && o->object == m.object) {
@@ -660,6 +853,16 @@ bool slides(const Room& r, int idx, int side, int* dx, int* dz) {
     return true;
 }
 
+int flow_at(const Level& L, int room, int idx, bool* trap) {
+    int sr, sk;
+    const Ground g = ground_at(L, room, idx, &sr, &sk);
+    const Room& T = L.rooms[sr];
+    // (over a hole: a floor that falls, higher than the hole's edge)
+    *trap = (g != kHole && T.seen[sk] && (T.trap[sk] || T.danger[sk] == kSpikes)) || L.rooms[room].trap[idx];
+    // (a boat goes with it also where the water is too low to be any)
+    return g == kWade || g == kSwim || (g != kHole && T.danger[sk] == kDeadly) ? T.flow[sk] : -1;
+}
+
 uint32_t floors_seen(const Level& L) {
     uint32_t bits = 0;
     for (int r = 0; r < static_cast<int>(L.rooms.size()); ++r) {
@@ -671,6 +874,9 @@ uint32_t floors_seen(const Level& L) {
             if (g == kWade) bits |= 1u << kKeyWade;
             if (g == kSwim) bits |= 1u << kKeySwim;
             const Room& T = L.rooms[sr];
+            bool trap;
+            if (flow_at(L, r, k, &trap) >= 0) bits |= 1u << kKeyFlow;
+            if (trap && T.danger[sk] != kSpikes) bits |= 1u << kKeyTrap;   // (the spikes have a line of their own)
             if ((g == kFloor || g == kWade) && (slides(T, sk, 0, &dx, &dz) || slides(T, sk, 1, &dx, &dz))) bits |= 1u << kKeySlide;
         }
     }
@@ -889,13 +1095,13 @@ const Rgb kLow = {0.33f, 0.30f, 0.27f};               // no room to stand there
 const Rgb kSteep = {0.50f, 0.47f, 0.45f};             // mixed into the floor's own: she slides
 constexpr float kSteepMix = 0.55f;
 const Rgb kSecretFloor = {0.98f, 0.70f, 0.16f};      // mixed into the floor's own: still to be found
-const Rgb kFoundFloor = {0.46f, 0.78f, 0.42f};       // hers already
 constexpr float kSecretMix = 0.42f;                   // so much of it
 const Rgb kDeadlyFloor = {0.93f, 0.10f, 0.05f};
 const Rgb kSpikesFloor = {0.62f, 0.24f, 0.86f};
 constexpr float kDangerMix = 0.62f;
 Rgb mix(Rgb a, Rgb b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
 const Rgb kWallCol = {0.98f, 0.93f, 0.80f};
+const Rgb kFlowCol = {0.70f, 0.90f, 1.00f};          // what is written on deep water and over holes
 
 Rgb steep(Rgb c) { return mix(c, kSteep, kSteepMix); }
 
@@ -925,8 +1131,8 @@ void poly(uint32_t* pix, int w, int h, const double (*p)[2], int n, float r, flo
         }
 }
 
-// A plain arrow `size` long round (cx, cy), to (dx, dz) on the map.
-void way(uint32_t* pix, int w, int h, double cx, double cy, double size, int dx, int dz, Rgb c, float a) {
+// A plain arrow `size` long round (cx, cy), to (dx, dz) on the map (of length 1).
+void way(uint32_t* pix, int w, int h, double cx, double cy, double size, double dx, double dz, Rgb c, float a) {
     static const double at[7][2] = {{0.0, -0.5}, {0.36, -0.08}, {0.11, -0.08}, {0.11, 0.5}, {-0.11, 0.5}, {-0.11, -0.08}, {-0.36, -0.08}};
     double p[7][2];
     for (int i = 0; i < 7; ++i) {                        // (its tip is at -y: turned to where it goes)
@@ -1120,19 +1326,20 @@ void star(uint32_t* pix, int w, int h, double cx, double cy, double s, Rgb c, fl
     shape(pix, w, h, cx, cy, s * 1.30 + 2.4, p, 10, kInk, 0.92f * a);
     shape(pix, w, h, cx, cy, s * 1.30, p, 10, c, a);
 }
-// An S, s pixels high, turned by `turn` (radians, clockwise). In one go: where its strokes meet it is no darker.
-void letter_s(uint32_t* pix, int w, int h, double cx, double cy, double s, double turn, Rgb c, float a) {
-    static const double at[11][2] = {{0.27, -0.33}, {0.13, -0.46}, {-0.13, -0.46}, {-0.27, -0.32}, {-0.22, -0.13}, {0.0, 0.0},
-                                     {0.22, 0.13}, {0.27, 0.32}, {0.13, 0.46}, {-0.13, 0.46}, {-0.27, 0.33}};
-    double p[11][2];
+// A letter, s pixels high, turned by `turn` (radians, clockwise). In one go: where its strokes meet it is no darker.
+constexpr double kLetterS[11][2] = {{0.27, -0.33}, {0.13, -0.46}, {-0.13, -0.46}, {-0.27, -0.32}, {-0.22, -0.13}, {0.0, 0.0},
+                                    {0.22, 0.13}, {0.27, 0.32}, {0.13, 0.46}, {-0.13, 0.46}, {-0.27, 0.33}};
+constexpr double kLetterT[4][2] = {{-0.33, -0.45}, {0.33, -0.45}, {0.0, -0.45}, {0.0, 0.47}};
+template <int N> void letter(uint32_t* pix, int w, int h, double cx, double cy, double s, const double (&at)[N][2], double turn, Rgb c, float a) {
+    double p[N][2];
     const double cs = std::cos(turn), sn = std::sin(turn), r = std::max(1.0, s * 0.13) * 0.5;
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < N; ++i) {
         p[i][0] = cx + (at[i][0] * cs - at[i][1] * sn) * s;
         p[i][1] = cy + (at[i][0] * sn + at[i][1] * cs) * s;
     }
     shade_box(pix, w, h, cx - s * 0.6, cy - s * 0.6, cx + s * 0.6, cy + s * 0.6, c, a, [&](double x, double y) {
         double best = 1e9;
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i + 1 < N; ++i) {
             const double vx = p[i + 1][0] - p[i][0], vy = p[i + 1][1] - p[i][1];
             const double u = std::clamp(((x - p[i][0]) * vx + (y - p[i][1]) * vy) / (vx * vx + vy * vy), 0.0, 1.0);
             best = std::min(best, std::hypot(x - p[i][0] - u * vx, y - p[i][1] - u * vy));
@@ -1188,12 +1395,15 @@ void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, cons
         return;
     }
     if (m.kind == kMarkFloor) {
-        const Rgb col = m.lock == kKeySlide ? steep(kSand) : m.lock == kKeyWade ? kShallow : m.lock == kKeySwim ? kDeep
-                        : m.lock ? mix(kSand, m.lock == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix) : mix(kSand, m.done ? kFoundFloor : kSecretFloor, kSecretMix);
+        const Rgb col = m.lock == kKeySlide ? steep(kSand) : m.lock == kKeyWade ? kShallow : m.lock == kKeySwim || m.lock == kKeyFlow ? kDeep
+                        : m.lock == kKeyTrap ? kSand : m.lock ? mix(kSand, m.lock == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix) : mix(kSand, kSecretFloor, kSecretMix);
         const double p[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
         shape(pix, w, h, cx, cy, s, p, 4, col, alpha);
-        if (!m.lock) letter_s(pix, w, h, cx, cy, s * 1.4, 0.0, kInk, 0.6f * alpha);
+        if (!m.have) return;
+        if (!m.lock) letter(pix, w, h, cx, cy, s * 1.4, kLetterS, 0.0, kInk, 0.6f * alpha);
+        if (m.lock == kKeyTrap || m.lock == kSpikes) letter(pix, w, h, cx, cy, s * 1.4, kLetterT, 0.0, kInk, 0.7f * alpha);
         if (m.lock == kKeySlide) way(pix, w, h, cx, cy, s * 1.5, 1, 0, kInk, 0.6f * alpha);
+        if (m.lock == kKeyFlow) way(pix, w, h, cx, cy, s * 1.5, 1, 0, kFlowCol, 0.8f * alpha);
         return;
     }
     if (m.kind == kMarkItem && m.sub == kItemSecret) return star(pix, w, h, cx, cy, s, c, alpha);
@@ -1397,7 +1607,8 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         const bool hole = ground == kHole, known = T.seen[tk] != 0;
         const Rgb wet = ground == kWade ? kShallow : kDeep;
         const Rgb below = under ? wet : kDark;                          // in the open half of it
-        const uint8_t secret = v.secrets && known ? T.secret[tk] : kNoSecret;
+        // (one she has already is a floor like any other)
+        const uint8_t secret = v.secrets && known && T.secret[tk] != kNoSecret && !(L.secrets_found >> T.secret[tk] & 1) ? T.secret[tk] : kNoSecret;
         // (water that kills does so wherever she falls into it: its surface is enough)
         const uint8_t danger = v.dangers && (known || T.danger[tk] == kDeadly) ? T.danger[tk] : uint8_t(kNoDanger);
         // Its colour, and that of each half where she slides. The higher the lighter, but water much less: how light it is says how deep.
@@ -1410,7 +1621,7 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
             slide[i].on = danger != kDeadly && (halved ? shape->floor[i].solid && !R.water : ground == kFloor || ground == kWade) &&
                           slides(T, tk, i, &slide[i].dx, &slide[i].dz);
             if (slide[i].on) half[i] = steep(whole);
-            if (secret != kNoSecret) half[i] = mix(half[i], L.secrets_found >> secret & 1 ? kFoundFloor : kSecretFloor, kSecretMix);
+            if (secret != kNoSecret) half[i] = mix(half[i], kSecretFloor, kSecretMix);
             // (over the colour of dry floor also in water: with the blue, the red would be the other's purple)
             if (danger != kNoDanger) half[i] = mix(kSand, danger == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix);
         }
@@ -1443,9 +1654,18 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
                 }
             }
         }
-        if (secret != kNoSecret && S >= 9.0) letter_s(pix, w, h, sx0 + S * 0.5, sy1 - S * 0.5, S * 0.56, v.turn, kInk, 0.45f * la);
-        // Where she slides to: one arrow, or one in each half that goes its own way.
-        if (secret == kNoSecret && danger == kNoDanger && S >= 9.0 && (slide[0].on || slide[1].on)) {
+        // What is written on it, one thing only: a secret, a trap, where she slides to, where a current pushes her.
+        const bool room_for = v.letters && S >= 9.0;
+        bool trap = false;
+        const int flow = room_for ? flow_at(L, c.room, c.idx, &trap) : -1;
+        const bool dark = danger == kNoDanger && (ground == kSwim || hole);
+        if (!room_for) {
+        } else if (secret != kNoSecret) {
+            letter(pix, w, h, sx0 + S * 0.5, sy1 - S * 0.5, S * 0.56, kLetterS, v.turn, kInk, 0.45f * la);
+        } else if (trap && v.dangers) {
+            letter(pix, w, h, sx0 + S * 0.5, sy1 - S * 0.5, S * 0.56, kLetterT, v.turn, dark ? kFlowCol : kInk, (dark ? 0.75f : 0.62f) * la);
+        } else if (danger == kNoDanger && (slide[0].on || slide[1].on)) {
+            // One arrow, or one in each half that goes its own way.
             const float a = 0.42f * la;
             const auto put = [&](int i, double fx, double fz, double size) {
                 way(pix, w, h, sx0 + S * fx, sy1 - S * fz, S * size, slide[i].dx, slide[i].dz, kInk, a);
@@ -1457,6 +1677,9 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
                 if (slide[0].on) put(0, 0.31, sum ? 0.31 : 0.69, 0.36);
                 if (slide[1].on) put(1, 0.69, sum ? 0.69 : 0.31, 0.36);
             }
+        } else if (flow >= 0) {
+            const double to = flow * (2.0 * kPi / 65536.0);
+            way(pix, w, h, sx0 + S * 0.5, sy1 - S * 0.5, S * 0.56, std::sin(to), std::cos(to), dark ? kFlowCol : kInk, (dark ? 0.70f : 0.45f) * la);
         }
         // Edges: a wall (no opening through it) gets a bright line, a drop of two clicks or more a dark one on the
         // higher side.
