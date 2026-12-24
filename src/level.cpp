@@ -122,7 +122,7 @@ bool update_marks(trmap::Level& l) {
     if (!items) return false;
     bool changed = false;
     for (trmap::Mark& m : l.marks) {
-        if (m.kind == trmap::kMarkItem) continue;     // (read_items)
+        if (m.kind == trmap::kMarkItem || m.kind == trmap::kMarkVehicle) continue;     // (read_items)
         const uint8_t* it = items + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE;
         const auto object = rd<int16_t>(it, tomb::ITEM_OBJECT), state = rd<int16_t>(it, tomb::ITEM_STATE);
         const int status = rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK;
@@ -154,6 +154,12 @@ bool update_marks(trmap::Level& l) {
         changed = true;
     }
     return changed;
+}
+
+// What lies about, and the vehicles. True when something that is drawn has changed.
+bool read_items(trmap::Level& l) {
+    return trmap::read_items(game<const uint8_t*>(tomb::now->rooms), game<int16_t>(tomb::now->room_count), game<const uint8_t*>(tomb::now->items), &l,
+                             tomb::now->vehicle ? game<int16_t>(tomb::now->vehicle) : -1);
 }
 
 // ---- the saved games ----
@@ -253,9 +259,10 @@ void tick(int radius) {
         trmap::Level l;
         l.number = number;
         if (trmap::read_rooms(rooms, count, floor_data, &l)) {
+            trmap::read_secrets(rooms, count, floor_data, &l);
             l.hash = trmap::level_hash(l);
             trmap::read_marks(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
-            trmap::read_items(rooms, count, game<const uint8_t*>(tomb::now->items), &l);
+            read_items(l);
             const bool fresh = timer < kFreshTicks;
             const char* const from = fresh ? nullptr : restore(l, timer);
             if (from) trmap::find_marks(l, 0);
@@ -281,9 +288,14 @@ void tick(int radius) {
         g_refresh_ticks = 0;
         const uint32_t before = trmap::geometry_sig(g_level);
         if (!g_level.rooms.empty() && trmap::read_rooms(rooms, count, floor_data, &g_level) &&
-            (flip != g_flip || before != trmap::geometry_sig(g_level)))
+            (flip != g_flip || before != trmap::geometry_sig(g_level))) {
+            if (flip != g_flip) trmap::read_secrets(rooms, count, floor_data, &g_level);
             g_look = changed = true;
+        }
     }
+    const uint32_t secrets = tomb::now->secrets ? game<uint16_t>(tomb::now->secrets) : 0u;
+    changed |= secrets != g_level.secrets_found;
+    g_level.secrets_found = secrets;
     g_timer = timer;
     g_flip = flip;
     if (g_tied) g_save = save_number();
@@ -311,8 +323,8 @@ void tick(int radius) {
     if (++g_marks_ticks >= kMarksTicks) {
         g_marks_ticks = 0;
         changed |= update_marks(g_level);
-        if (!g_level.rooms.empty() && trmap::read_items(rooms, count, game<const uint8_t*>(tomb::now->items), &g_level)) {
-            trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u);   // (an enemy has dropped it)
+        if (!g_level.rooms.empty() && read_items(g_level)) {
+            trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u);   // (an enemy has dropped it, or his snowmobile is hers now)
             changed = true;
         }
     }

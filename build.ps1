@@ -31,7 +31,7 @@ $scratch = "$PSScriptRoot\build\run-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory $scratch | Out-Null
 function Skip($what) { Write-Host "SKIPPED: $what" -ForegroundColor Yellow }
 $supported = @{ 1 = '979990F9'; 2 = 'C91E8FE7'; 3 = '067A1861' }   # how the SHA-256 of each game's supported build starts
-$levels = @{ 1 = @(@('LEVEL1.PHD', '1'), @('LEVEL4.PHD', '5')); 2 = @(@('WALL.TR2', '1'), @('MONASTRY.TR2', '12')); 3 = @(@('JUNGLE.TR2', '1'), @('ROOFS.TR2', '9')) }
+$levels = @{ 1 = @(@('LEVEL1.PHD', '1'), @('LEVEL4.PHD', '5')); 2 = @(@('WALL.TR2', '1'), @('MONASTRY.TR2', '12'), @('VENICE.TR2', '3')); 3 = @(@('JUNGLE.TR2', '1'), @('ROOFS.TR2', '9'), @('QUADCHAS.TR2', '3')) }
 $runs = @()
 foreach ($n in 1, 2, 3) {
     # (with a loader installed the game's own file is tombN_orig.dll)

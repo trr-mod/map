@@ -14,6 +14,7 @@ constexpr int kSector = 1024;      // world units a sector (a "block")
 constexpr int kClick = 256;        // floor / ceiling heights come in clicks
 constexpr int8_t kWall = -127;     // a sector's floor value for a solid wall
 constexpr uint8_t kNoRoom = 255;
+constexpr uint8_t kNoSecret = 255;
 
 // Tomb Raider III: what a floor or a ceiling is like on either side of a diagonal of its sector (the same on both when it is in
 // one piece), when it is not flat.
@@ -42,15 +43,16 @@ struct Room {
     std::vector<uint8_t> pit, sky;        // room below / above through the sector, kNoRoom = none
     std::vector<int16_t> door;            // room seen through a wall sector (an opening in the wall), -1 = none
     std::vector<uint8_t> seen;            // 1 = explored
+    std::vector<uint8_t> secret;          // the secret that stepping there gives (0..15), kNoSecret = none
     std::vector<int32_t> shape;           // number in `shapes`, -1 = none (always, but in Tomb Raider III)
     std::vector<Shape> shapes;
     const Shape* shape_of(int idx) const { return shape[idx] < 0 ? nullptr : &shapes[shape[idx]]; }
     int sectors() const { return nx * nz; }
 };
 
-// Markers: the things she works with to get on (keyholes, puzzle slots, levers) and the doors they open, shown once she
-// has seen where they are, with how they stand now.
-using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch, tomb::kMarkItem;
+// Markers: the things she works with to get on (keyholes, puzzle slots, levers), the doors they open, vehicles and what lies about,
+// shown once she has seen where they are, with how they stand now.
+using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch, tomb::kMarkItem, tomb::kMarkVehicle, tomb::kMarkFloor;
 using tomb::kItemKey, tomb::kItemPiece, tomb::kItemMedipack, tomb::kItemWeapon, tomb::kItemAmmo, tomb::kItemFlares, tomb::kItemSecret;
 // What opens a door or a hatch, from the level's triggers: the strongest of those that work on it. kLockNone: nothing
 // does (scenery, or open from the start); kLockWalk: walking up to it (or past a spot); kLockOther: something else
@@ -72,7 +74,7 @@ struct Mark {
     bool used = false;          // levers: she has moved it at least once (kept in the file)
     bool done = false;          // keyhole / slot filled, door / hatch open, lever away from where it started
     bool have = false;          // keyholes / puzzle slots: she carries what fits
-    bool hidden = false;        // not shown (gone from the level)
+    bool hidden = false;        // not shown (gone from the level; a vehicle: she rides it)
     uint32_t found_ms = 0;      // the clock (ms) when she found it while playing, for the ping; 0 = before
 };
 
@@ -90,12 +92,26 @@ struct Level {
     uint32_t hash = 0;
     std::vector<Room> rooms;
     std::vector<Mark> marks;
+    uint32_t secrets_found = 0;           // a bit for each: hers already
+};
+
+// What of all that the map shows.
+struct Show {
+    bool marks = false, items = false, secrets = false, vehicles = false;
+    bool any() const { return marks || items || secrets || vehicles; }
+    bool of(const Mark& m) const {
+        return m.kind == kMarkVehicle ? vehicles : m.kind == kMarkFloor ? secrets : m.kind != kMarkItem ? marks : m.sub == kItemSecret ? secrets : items;
+    }
 };
 
 // Reads the game's rooms (`count` ROOM structs at `rooms`, floor data `fd`; layout in games.h) into `out`. The seen
-// bits already in `out` are kept for every room whose grid is the same size (a rebuild after a flip map), the rest
+// bits already in `out` (and its secrets) are kept for every room whose grid is the same size (a rebuild after a flip map), the rest
 // start unexplored. False when the data makes no sense; `out` is then unchanged.
 bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out);
+// Reads which floors give a secret, from the triggers in the floor data: once a level, and again when a flip map swaps its rooms.
+void read_secrets(const uint8_t* rooms, int count, const uint16_t* fd, Level* out);
+// The secrets with a floor on the map, a bit for each.
+uint32_t secrets_seen(const Level& L);
 // The same number for the same level, whichever halves of its flip-map pairs are in use.
 uint32_t level_hash(const Level& L);
 // A checksum of what the rooms look like now (floors, ceilings, openings, holes): changes when a door opens or shuts
@@ -120,10 +136,11 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
 // floor data `fd` what opens each door and hatch. found / used of a marker for the same item already in out->marks are
 // kept. The live state (done, have, hidden, start_state) is the caller's.
 void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
-// Reads what lies about to be picked up into out->marks, after the others: what is in the rooms' item lists now, so what she has
-// picked up is gone, and what an enemy has dropped is there. found is kept. True when anything is different.
-bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out);
-// Marks every marker next to explored floor of about its height (an item: on it) as found (`now_ms`: the clock, for the ping; 0 = no
+// Reads what lies about to be picked up and the vehicles into out->marks, after the others: what is in the rooms' item lists now, so
+// what she has picked up is gone, what an enemy has dropped is there, and a vehicle is where she left it. `riding`: the item of the
+// one she is on, -1 none: hidden, she is there herself. found is kept. True when anything that is shown is different.
+bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding = -1);
+// Marks every marker next to explored floor of about its height (an item, a vehicle: on it) as found (`now_ms`: the clock, for the ping; 0 = no
 // ping). Returns how many were new.
 int find_marks(Level& L, uint32_t now_ms);
 
@@ -146,8 +163,9 @@ struct View {
     float bg_alpha = 0.90f;      // the background's opacity
     int lara_x = 0, lara_y = 0, lara_z = 0;
     int lara_yaw = 0;            // 65536 = 360 degrees; 0 = +z (up on the map), 0x4000 = +x (right)
-    bool marks = false;          // draw the markers (under her marker)
-    bool items = false;          // and what lies about
+    Show show;                   // draw these markers (under her marker)
+    bool secrets = false;        // the floors that give a secret in another colour, with an S
+    double turn = 0.0;           // the picture will be turned by this (minimap()): so that an S stays upright
     uint32_t now_ms = 0;         // the clock, for the ping of a marker just found
 };
 // Draws the map into pix (w x h premultiplied BGRA, top-down), background included: north (+z) up, east (+x) right.
@@ -161,13 +179,13 @@ struct MarkView {
     int lara_y = 0;              // markers on other storeys are faded
     double icon = 9.0;           // icon radius, pixels
     uint32_t now_ms = 0;
-    bool marks = true, items = true;   // which of them: what lies about, and all the others
+    Show show;
 };
 void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h);
 // One marker's icon at (cx, cy), radius s pixels (the big map's key uses it too).
 void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, const Mark& m, float alpha = 1.f);
 // True while some marker's ping is still going (`now_ms`): the minimap keeps drawing until it ends.
-bool marks_pinging(const Level& L, uint32_t now_ms, bool marks = true, bool items = true);
+bool marks_pinging(const Level& L, uint32_t now_ms, const Show& show);
 // Lara's arrow with its glow (the minimap draws it again over the markers).
 void lara_arrow(uint32_t* pix, int w, int h, double cx, double cy, double yaw, double size);
 // The minimap: `src`, a d x d picture from paint() (north up, her in the middle, d >= size), turned so that the world

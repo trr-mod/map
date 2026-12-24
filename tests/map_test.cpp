@@ -30,6 +30,8 @@ using std::min;
 }
 #include <gdiplus.h>
 
+#include <bit>
+
 #include "../src/level.h"
 #include "../src/names.h"
 #include "../src/saves.h"
@@ -384,6 +386,7 @@ static void game_memory(void* rooms, int count, void* fd, void* items) {
     put(g_base, tomb::now->room_count, static_cast<int16_t>(count));
     put(g_base, tomb::now->floor_data, fd);
     put(g_base, tomb::now->items, items);
+    if (tomb::now->vehicle) put<int16_t>(g_base, tomb::now->vehicle, -1);   // (she is on foot)
 }
 static void start_mod() {
     g_base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x600000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
@@ -709,6 +712,117 @@ static void items_tests() {
         int sub = -1;
         if (o >= 0) check(trmap::mark_kind(o, &sub) == trmap::kMarkItem && sub == s, "each sort is known by its objects");
     }
+
+    // Vehicles: 5 beside her, 6 where she has not been, 7 an enemy's snowmobile (II).
+    const int16_t vehicle = first_of(trmap::kMarkVehicle);
+    check((vehicle < 0) == (tomb::now == &tomb::TR1) && (vehicle < 0) == !tomb::now->vehicle, "II and III have vehicles");
+    if (vehicle < 0) return;
+    const bool second = tomb::now == &tomb::TR2;
+    for (const int o : second ? std::vector<int>{13, 14} : std::vector<int>{14, 15, 16, 17, 19}) check(trmap::mark_kind(o, nullptr) == trmap::kMarkVehicle, "each vehicle is known");
+    for (const int o : second ? std::vector<int>{12, 15, 51, 52} : std::vector<int>{13, 18, 20}) check(trmap::mark_kind(o, nullptr) == 0, "an enemy's, or a gun that stays where it is, is not");
+    lay(5, vehicle, 0, 1, 1, 6);
+    lay(6, vehicle, 0, 3, 6 - 1, second ? 7 : -1);
+    lay(7, 51, 0, 1, 1, -1);
+    list(0, 5);
+    ticks(10);
+    check(trmap::mark_shown(mark(5)) && mark(5).found_ms != 0 && !trmap::mark_urgent(mark(5)) && mark(6).item == 6 && !trmap::mark_shown(mark(6)), "a vehicle she has seen is shown, another is not");
+    big.draw(640, 360, 2000);
+    const auto parked = big.pix;
+    for (const char* row : {"marks", "items", "secrets"}) g_rows.at(row).value = 0;
+    big.draw(640, 360, 2016);
+    check(big.pix == parked, "it does not go by the other switches");
+    g_rows.at("vehicles").value = 0;
+    check(big.draw(640, 360, 2032) && big.pix != parked, "but by its own");
+    for (const char* row : {"marks", "items", "secrets", "vehicles"}) g_rows.at(row).value = 1;
+    const unsigned still = level::now().version;
+    put<int32_t>(item(5), tomb::ITEM_POS_Y, 40);
+    ticks(30);
+    check(level::now().version == still, "a boat that rocks on the water: nothing to draw");
+    put<int32_t>(item(5), tomb::ITEM_POS_Y, 0);
+    put<int16_t>(g_base, tomb::now->vehicle, 5);
+    ticks(10);
+    check(mark(5).item == 5 && !trmap::mark_shown(mark(5)), "while she rides it, it is not shown");
+    stand(0, wx(0, 5), 0, wz(3));
+    put<int32_t>(item(5), tomb::ITEM_POS_X, wx(0, 5));
+    put<int32_t>(item(5), tomb::ITEM_POS_Z, wz(3));
+    ticks(10);
+    const uint32_t found = mark(5).found_ms;
+    put<int16_t>(g_base, tomb::now->vehicle, -1);
+    ticks(10);
+    check(trmap::mark_shown(mark(5)) && mark(5).x == wx(0, 5) && mark(5).z == wz(3) && mark(5).found_ms == found, "she gets off: it is where she left it, and not new");
+    if (!second) return;
+    check(mark(7).item == -1, "an enemy's snowmobile is not on the map");
+    put<int16_t>(item(7), tomb::ITEM_OBJECT, 13);
+    put<uint16_t>(item(7), tomb::ITEM_FLAGS, 4);       // (as the game leaves it)
+    ticks(10);
+    check(trmap::mark_shown(mark(7)), "the enemy is dead: now it is");
+}
+
+// Floors that give a secret (I, III): (5, 4) of room 0, seen from (5, 3), number 3; one in the unused half of the flip map, number 1.
+static void secrets_tests() {
+    check((tomb::now->secrets == 0) == (tomb::now == &tomb::TR2), "in II secrets are things to pick up");
+    check(g_rows.count("secrets") == 1 && (g_rows.count("vehicles") == 1) == (tomb::now != &tomb::TR1), "a switch for the secrets; one for the vehicles where there are any");
+    build_level();
+    const uint16_t trigger[6] = {0x8004, 0, 0x8000 | 10 << 10 | 3, 0x8004, 0, 0x8000 | 10 << 10 | 1};
+    memcpy(g_fd + 20, trigger, sizeof trigger);
+    set_sector(0, 5, 4, 0, -16, 255, 255, 20);
+    set_sector(3, 3, 3, 0, -16, 255, 255, 23);
+    static std::vector<uint8_t> items(tomb::ITEM_STRIDE, 0);
+    for (int i = 0; i < 4; ++i) put<int16_t>(g_rooms + i * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, -1);
+    game_memory(g_rooms, 4, g_fd, items.data());
+    const auto taken = [](int bits) { if (tomb::now->secrets) put<uint16_t>(g_base, tomb::now->secrets, static_cast<uint16_t>(bits)); };
+    taken(0);
+    put<int32_t>(g_base, tomb::now->level_number, 6);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    stand(0, wx(0, 1), 0, wz(1));
+    ticks();
+    check(trmap::secrets_seen(view()) == 0, "not seen yet");
+    stand(0, wx(0, 5), 0, wz(3));
+    ticks();
+    Shown big("map");
+    big.v.shown(big.v.user, 1);
+    big.draw(640, 360, 1000);
+    const auto with = big.pix;
+    g_rows.at("secrets").value = 0;
+    big.draw(640, 360, 1016);
+    const auto without = big.pix;
+    g_rows.at("secrets").value = 1;
+    if (!tomb::now->secrets) {
+        check(trmap::secrets_seen(view()) == 0 && with == without, "II: such a floor does nothing, and is like the others");
+        return;
+    }
+    check(trmap::secrets_seen(view()) == 1u << 3 && view().secrets_found == 0, "seen: only the one in use, still to be found");
+    check(with != without, "it has a colour of its own, until it is switched off");
+    big.draw(640, 360, 1032);
+    check(big.pix == with, "and on again");
+    taken(1 << 3);
+    ticks();
+    check(view().secrets_found == 1u << 3 && big.draw(640, 360, 1048) && big.pix != with && big.pix != without, "she steps on it: another colour, at once");
+    const unsigned version = level::now().version;
+    ticks(30);
+    check(level::now().version == version, "nothing new: nothing to draw");
+    taken(0);
+    ticks();
+    check(big.draw(640, 360, 1064) && big.pix == with, "an older save loaded: to be found again");
+
+    // The unused half comes into use: the game swaps the two rooms.
+    uint8_t a[tomb::ROOM_SIZE];
+    uint8_t *one = g_rooms + tomb::ROOM_SIZE, *three = g_rooms + 3 * tomb::ROOM_SIZE;
+    const auto sectors = [](uint8_t* r) { uint8_t* p; memcpy(&p, r + tomb::ROOM_SECTORS, sizeof p); return p; };
+    uint8_t *of_one = sectors(one), *of_three = sectors(three);
+    memcpy(a, one, sizeof a);
+    put(one, tomb::ROOM_SECTORS, of_three);
+    put(three, tomb::ROOM_SECTORS, of_one);
+    put<int32_t>(g_base, tomb::now->flip_status, 1);
+    ticks();
+    const trmap::Level L = view();
+    check(L.rooms[1].secret[3 + 3 * 7] == 1 && L.rooms[3].secret[3 + 3 * 7] == trmap::kNoSecret, "a flip map brings its own");
+    put(one, tomb::ROOM_SECTORS, of_one);
+    put(three, tomb::ROOM_SECTORS, of_three);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    ticks();
+    check(view().rooms[1].secret[3 + 3 * 7] == trmap::kNoSecret, "and takes it away again");
 }
 
 // ---- the map and the saved games ----
@@ -957,6 +1071,32 @@ static void real_level(const char* file, int number) {
     CHECK(small.draw(238, 238, 5000));
     write_png("minimap.png", small.pix, 238, 238);
     printf("the minimap: %.1f ms\n", small.ms);
+
+    // Two blocks from each secret, to be looked at: once to be found, once found.
+    const trmap::Level now = view();
+    uint32_t drawn = 0;
+    for (size_t r = 0; r < now.rooms.size(); ++r) {
+        const trmap::Room& R = now.rooms[r];
+        for (int k = 0; k < R.sectors() && !R.twin; ++k) {
+            const uint8_t n = R.secret[k];
+            if (n == trmap::kNoSecret || drawn >> n & 1) continue;
+            drawn |= 1u << n;
+            stand(static_cast<int>(r), R.x + k / R.nz * 1024 + 512, trmap::floor_y(R, k, 512, 512), R.z + k % R.nz * 1024 + 512, 0x2000);
+            ticks();
+            CHECK(trmap::secrets_seen(view()) >> n & 1);
+            stand(static_cast<int>(r), R.x + k / R.nz * 1024 + 2560, trmap::floor_y(R, k, 512, 512), R.z + k % R.nz * 1024 + 512, 0x2000);
+            for (const int found : {0, 1}) {
+                put<uint16_t>(g_base, tomb::now->secrets, static_cast<uint16_t>(found << n));
+                ticks();
+                const std::string name = "secret" + std::to_string(n) + (found ? "_found" : "");
+                Shown near_by("map"), round("minimap");
+                near_by.v.shown(near_by.v.user, 1);
+                CHECK(near_by.draw(1280, 720, 9000) && round.draw(238, 238, 9000));
+                write_png((name + ".png").c_str(), near_by.pix, near_by.w, near_by.h);
+                write_png((name + "_minimap.png").c_str(), round.pix, 238, 238);
+            }
+        }
+    }
 }
 
 // The game's own GetFloor and GetHeight, from a copy of its DLL that is not started, beside what the mod makes of the same
@@ -971,6 +1111,7 @@ static void floors(const char* dll, int count, char** files) {
     const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
     uint32_t seed = 1;
     const auto random = [&](int n) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 8) % n; };
+    int all_vehicles = 0, all_secrets = 0;
     for (int i = 0; i < count; ++i) {
         LevelFile p;
         trmap::Level L;
@@ -978,6 +1119,21 @@ static void floors(const char* dll, int count, char** files) {
         if (p.room < 0) continue;
         game_memory(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data());
         CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &L));
+        // Once she has seen every floor, every vehicle of the level is on the map: also those on and under water.
+        int vehicles = 0, shown = 0;
+        trmap::Level all = L;
+        for (trmap::Room& R : all.rooms) std::fill(R.seen.begin(), R.seen.end(), uint8_t(1));
+        trmap::read_items(p.rooms.data(), p.room_count, p.items.data(), &all);
+        trmap::find_marks(all, 0);
+        for (const trmap::Mark& m : all.marks)
+            if (m.kind == trmap::kMarkVehicle) ++vehicles, shown += trmap::mark_shown(m);
+        if (vehicles) printf("%s: %d vehicles, %d shown\n", strrchr(files[i], '\\') + 1, vehicles, shown);
+        CHECK(vehicles == shown);
+        all_vehicles += vehicles;
+        trmap::read_secrets(p.rooms.data(), p.room_count, p.floor_data.data(), &all);
+        const uint32_t secrets = trmap::secrets_seen(all);
+        if (secrets) printf("%s: %d secrets\n", strrchr(files[i], '\\') + 1, std::popcount(secrets));
+        all_secrets += std::popcount(secrets);
         int asked = 0, elsewhere = 0, other_height = 0, moved = 0;
         for (int r = 0; r < p.room_count; ++r) {
             const trmap::Room& R = L.rooms[r];
@@ -1008,6 +1164,9 @@ static void floors(const char* dll, int count, char** files) {
         printf("%s: %d places, %d in another room, %d elsewhere, %d of another height\n", strrchr(files[i], '\\') + 1, asked, moved, elsewhere, other_height);
         CHECK(asked > 1000 && moved > 100 && !elsewhere && !other_height);
     }
+    CHECK((all_vehicles > 0) == (tomb::now->vehicle != 0));
+    printf("%d secrets in all\n", all_secrets);
+    CHECK((all_secrets > 0) == (tomb::now->secrets != 0));
 }
 
 // The levels' names in every language of the game (its folder TEXT, or a copy), and the help line inside a small window.
@@ -1063,5 +1222,6 @@ int main(int argc, char** argv) {
     start_mod();
     mod_tests();
     items_tests();
+    secrets_tests();
     return finish();
 }

@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -14,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.5", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.6", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -22,8 +23,13 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586 / 65536;
 
-trml::Value map_key, reveal, marks_on, items_on, mini_on, corner, mini_size, mini_blocks, turns;
+trml::Value map_key, reveal, marks_on, items_on, secrets_on, vehicles_on, mini_on, corner, mini_size, mini_blocks, turns;
 std::wstring game_text;                  // the game's folder of texts
+
+trmap::Show show_now() {
+    return {static_cast<bool>(marks_on), static_cast<bool>(items_on), static_cast<bool>(secrets_on), static_cast<bool>(vehicles_on)};
+}
+double as_number(const trmap::Show& s) { return s.marks + s.items * 2 + s.secrets * 4 + s.vehicles * 8; }
 
 // Has what is drawn from these numbers changed?
 struct Signature {
@@ -53,7 +59,7 @@ void map_shown(bool open) {
 }
 
 // The key to the markers, bottom left: a line for each sort she has found, with how many there are.
-void paint_legend(const Picture& p, const std::vector<trmap::Mark>& marks, int margin, bool with_marks, bool with_items) {
+void paint_legend(const Picture& p, const trmap::Level& level, int margin, const trmap::Show& show) {
     using namespace trmap;
     struct Line { const char* name; uint8_t kind, lock; bool have, done; };   // (lock: of an item, its sort)
     static const Line k[] = {
@@ -71,17 +77,23 @@ void paint_legend(const Picture& p, const std::vector<trmap::Mark>& marks, int m
         {"Keyhole: used", kMarkKeyhole, 0, false, true},
         {"Slot: used", kMarkPuzzle, 0, false, true},
         {"Lever: pulled", kMarkLever, 0, false, true},
+        {"Vehicle", kMarkVehicle, 0, false, false},
         {"Key to pick up", kMarkItem, kItemKey, false, false},
         {"Piece to pick up", kMarkItem, kItemPiece, false, false},
         {"Secret", kMarkItem, kItemSecret, false, false},
+        {"Secret", kMarkFloor, 0, false, false},
+        {"Secret: found", kMarkFloor, 0, false, true},
         {"Weapon", kMarkItem, kItemWeapon, false, false},
         {"Medipack", kMarkItem, kItemMedipack, false, false},
         {"Ammo", kMarkItem, kItemAmmo, false, false},
         {"Flares", kMarkItem, kItemFlares, false, false},
     };
     int count[std::size(k)] = {};
-    for (const Mark& m : marks) {
-        if (!mark_shown(m) || !(m.kind == kMarkItem ? with_items : with_marks)) continue;
+    const uint32_t seen = show.secrets ? secrets_seen(level) : 0;
+    for (size_t i = 0; i < std::size(k); ++i)
+        if (k[i].kind == kMarkFloor) count[i] = std::popcount(seen & (k[i].done ? level.secrets_found : ~level.secrets_found));
+    for (const Mark& m : level.marks) {
+        if (!mark_shown(m) || !show.of(m)) continue;
         const uint8_t kind = m.kind == kMarkHatch ? uint8_t(kMarkDoor) : m.kind;
         const bool done = kind == kMarkLever ? m.used : m.done;
         const uint8_t lock = kind == kMarkItem ? m.sub : kind != kMarkDoor ? uint8_t(0) : done ? uint8_t(kLockWalk) : m.lock;
@@ -147,12 +159,12 @@ bool map_draw(const TrmlFrame& f) {
     if (in.pad_held || in.stick_x != 0 || in.stick_y != 0 || in_out != std::round(in_out)) pad_used = true;
     else if (in.mouse_dx || in.mouse_dy || in.wheel || held({'W', 'A', 'S', 'D', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT})) pad_used = false;
 
-    const bool marks = static_cast<bool>(marks_on), items = static_cast<bool>(items_on);
+    const trmap::Show show = show_now();
     const char* const language = trml::language();
     static Signature sig;
     sig.begin();
     for (const double v : {double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
-                           double(now.pose.yaw), double(marks), double(items), double(pad_used)})
+                           double(now.pose.yaw), as_number(show), double(pad_used)})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
     sig.drawn();
@@ -170,8 +182,8 @@ bool map_draw(const TrmlFrame& f) {
     v.lara_y = now.pose.y;
     v.lara_z = now.pose.z;
     v.lara_yaw = now.pose.yaw;
-    v.marks = marks;                         // (no pings: the game stands still)
-    v.items = items;
+    v.show = show;                           // (no pings: the game stands still)
+    v.secrets = show.secrets;
     v.bg = trml::theme().bottom;
     trmap::paint(*now.level, v, f.pixels);
 
@@ -193,7 +205,7 @@ bool map_draw(const TrmlFrame& f) {
         say((map_key ? map_key.shown() + " / " : "") + tr("Esc: close"));
     }
     draw_text(p, help.c_str(), FACE_TEXT, small, f.w / 2, f.h - margin, ALIGN_CENTRE, trml::theme().muted);
-    if (marks || items) paint_legend(p, now.level->marks, margin, marks, items);
+    if (show.any()) paint_legend(p, *now.level, margin, show);
     return true;
 }
 
@@ -216,11 +228,12 @@ bool mini_draw(const TrmlFrame& f) {
     const level::Pose& at = now.pose;
     const uint32_t ms = static_cast<uint32_t>(f.now_ms);
     const double up = turns ? at.camera : 0, blocks = mini_blocks.get();
-    const bool marks = static_cast<bool>(marks_on), items = static_cast<bool>(items_on), ping = trmap::marks_pinging(*now.level, ms, marks, items);
+    const trmap::Show show = show_now();
+    const bool ping = trmap::marks_pinging(*now.level, ms, show);
     static Signature sig;
     sig.begin();
     for (const double v : {double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
-                           double(now.version), double(marks), double(items), ping ? double(ms) : 0.0})
+                           double(now.version), as_number(show), ping ? double(ms) : 0.0})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
     sig.drawn();
@@ -237,14 +250,15 @@ bool mini_draw(const TrmlFrame& f) {
     v.w = v.h = d;
     v.lara = true;
     v.marker = false;
+    v.secrets = show.secrets;
+    v.turn = up;
     v.bg = trml::theme().bottom;
     v.bg_alpha = 0.62f;
     trmap::paint(*now.level, v, north_up.data());
     trmap::minimap(north_up.data(), d, up, at.yaw * kTurn, size, f.pixels, trml::theme().hi);
-    if (marks || items) {
+    if (show.any()) {
         trmap::MarkView mv;
-        mv.marks = marks;
-        mv.items = items;
+        mv.show = show;
         mv.cx = at.x;
         mv.cz = at.z;
         mv.ox = mv.oy = size * 0.5;
@@ -295,6 +309,11 @@ bool mod_init(trml::Mod& mod) {
 
     items_on = mod.toggle("items", "Items", true,
                           {.desc = "Keys, medipacks, weapons and the like that she has seen and not picked up yet."});
+    secrets_on = mod.toggle("secrets", "Secrets", true,
+                            {.desc = "What gives a secret, once she has seen it: a star, or a floor of another colour with an S."});
+    if (tomb::now->vehicle)
+        vehicles_on = mod.toggle("vehicles", "Vehicles", true,
+                                 {.desc = "Snowmobiles, boats and the like that she has seen, where she left them."});
 
     mod.heading("Minimap");
     mini_on = mod.toggle("minimap", "Minimap", true);
