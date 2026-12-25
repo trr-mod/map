@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.10.
+Versione 1.11.
 
 ## Giochi
 
@@ -34,7 +34,7 @@ Tomb Raider III molti riquadri sono divisi in due triangoli ad altezze diverse, 
 
 Il colore di una casella dice che cosa ci fa Lara:
 
-- **sabbia**: ci cammina, anche sopra una botola chiusa. Più è in alto, più è chiara;
+- **sabbia**: ci cammina, anche sopra una botola chiusa o un ponte. Più è in alto, più è chiara;
 - **sabbia grigiastra con una freccia**: è troppo ripida, e Lara scivola dove indica la freccia;
 - **azzurro**: acqua bassa, dove cammina lentamente. Anche le paludi del III;
 - **blu scuro**: acqua dove nuota. Nel I è sempre così, perché lì Lara nuota anche nell'acqua bassa;
@@ -49,7 +49,15 @@ casella c'è un segno solo: prima la S, poi la T, poi la freccia. Si spengono tu
 | Aprire e chiudere | M (anche Esc per chiudere) | dal menu, "Apri la mappa"; B per chiudere |
 | Spostarsi | trascinare, W A S D o frecce | levetta sinistra |
 | Zoom | rotella, + / - | LT / RT |
+| Cambiare piano | Pag su e Pag giù, o Maiusc + rotella | RB e LB |
 | Tornare a Lara | clic destro, Spazio | A |
+
+La mappa si apre al piano di Lara. Se in ciò che ha visto ci sono altri piani, sotto il titolo c'è scritto quale stai guardando: +1 è il
+primo sopra il suo, -1 il primo sotto. Il piano scelto è a colori pieni e gli altri quasi spariscono. Tornando a Lara, o riaprendo
+la mappa, si torna al suo. La minimappa resta sempre al piano di Lara.
+
+Un ponte si vede quando Lara è alla sua altezza o più in alto; da sotto si vede ciò che c'è sotto. Il ponte levatoio del II compare quando
+è abbassato.
 
 Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azzurro e arancione nel III. Mentre la mappa è
 aperta il livello resta fermo. La minimappa sta in un angolo durante il gioco e sparisce con i menu e in modalità foto.

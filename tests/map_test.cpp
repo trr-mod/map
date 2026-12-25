@@ -1161,6 +1161,120 @@ static void letters_tests() {
     g_rows.at("secrets").value = 0;
 }
 
+// Bridges and storeys. Room 1 (dry here) has a hole two blocks wide, over room 2, 8 clicks deep: a flat bridge over one of them, a click under
+// its edge, one that falls to the north over the other. Another bridge hangs in room 0, 6 clicks up; and one that no trigger names.
+static void storeys_tests() {
+    build_level();
+    for (const int r : {1, 3}) put<uint16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_FLAGS, 0);
+    const uint16_t fd[] = {0x8004, 0, 0, 1, 0x8000 | 2};      // a trigger for items 0, 1 and 2
+    memcpy(g_fd + 50, fd, sizeof fd);
+    for (const int zi : {3, 4}) {
+        set_sector(1, 2, zi, 0, -16, 2, 255);
+        set_sector(2, 2, zi, 8, 0, 255, 1, 50);
+    }
+    static std::vector<uint8_t> items;
+    items.assign(8 * tomb::ITEM_STRIDE, 0);
+    const auto item = [&](int i) { return items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE; };
+    const auto lay = [&](int i, int object, int room, int xi, int zi, int y, int yaw, int next) {
+        put<int16_t>(item(i), tomb::ITEM_OBJECT, static_cast<int16_t>(object));
+        put<int16_t>(item(i), tomb::ITEM_ROOM, static_cast<int16_t>(room));
+        put<int32_t>(item(i), tomb::ITEM_POS_X, wx(room, xi));
+        put<int32_t>(item(i), tomb::ITEM_POS_Y, y);
+        put<int32_t>(item(i), tomb::ITEM_POS_Z, wz(zi));
+        put<int16_t>(item(i), tomb::ITEM_ROT_Y, static_cast<int16_t>(yaw));
+        put<int16_t>(item(i), tomb::ITEM_NEXT_ITEM, static_cast<int16_t>(next));
+    };
+    const int bridge = tomb::now->bridge;
+    lay(0, bridge, 2, 2, 3, 256, 0, 1);
+    lay(1, bridge + 2, 2, 2, 4, 0, 0x4000, -1);
+    lay(2, bridge, 0, 5, 3, -1536, 0, 3);
+    lay(3, bridge, 0, 5, 2, -1536, 0, -1);
+    for (int r = 0; r < 4; ++r) put<int16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(r == 0 ? 2 : r == 2 ? 0 : -1));
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->level_number, 13);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks();
+    trmap::Level L = view();
+    const int flat = 3 + 2 * 7, falls = 4 + 2 * 7;
+    const auto deck = [&](int room, int k, int y) { return trmap::deck_at(L, room, k, y); };
+    check(L.decks.size() == 5, "each over its hole and in the room below, one in room 0; not the one no trigger names");
+    check(deck(1, flat, 0) && deck(1, flat, 0)->y == 256 && deck(2, flat, 256) && !deck(2, flat, 2048), "from above the bridge, from the bottom the floor there");
+    check(deck(1, falls, 0) && deck(1, falls, 0)->y_at(512, 0) == 0 && deck(1, falls, 0)->y_at(0, 1023) == 511, "it falls two clicks to the north");
+    check(!deck(0, 3 + 5 * 7, 0) && deck(0, 3 + 5 * 7, -1536) && !deck(0, 2 + 5 * 7, -1536), "one overhead is not where she walks");
+
+    // The pictures: the hole is sand where the bridge is.
+    Shown big("map"), small("minimap");
+    big.v.shown(big.v.user, 1);
+    const auto pixel = [&](int room, int xi, int zi) {      // (she is in the middle; 32 blocks are as high as the map)
+        const uint32_t c = big.pix[static_cast<size_t>(180 - (zi - 3) * 360 / 32 + 2) * 640 + 320 + (wx(room, xi) - wx(1, 1)) * 360 / 32 / 1024 + 2];
+        return std::pair(static_cast<int>(c >> 16 & 0xFF), static_cast<int>(c & 0xFF));
+    };
+    big.draw(640, 360, 1000);
+    check(pixel(1, 2, 3).first > 120 && pixel(1, 2, 3).first > pixel(1, 2, 3).second + 30, "a bridge is a floor");
+    put<int16_t>(g_rooms + 2 * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, 1);
+    ticks(10);
+    check(big.draw(640, 360, 1016) && pixel(1, 2, 3).first < 80, "without it: a hole again, at once");
+    put<int16_t>(g_rooms + 2 * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, 0);
+    ticks(10);
+
+    // The storeys: she sees the lower room, and goes back up.
+    int hers = -1;
+    check(trmap::storeys(view(), 0, &hers).size() == 1 && hers == 0, "one storey: nothing to choose");
+    stand(2, wx(2, 2), 2048, wz(2));
+    ticks();
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks();
+    L = view();
+    const std::vector<int> all = trmap::storeys(L, 0, &hers);
+    check(all.size() == 2 && hers == 1 && all[0] == 2048 && all[1] == 0, "two: the lower one and hers");
+    check(trmap::storeys(L, 2048, &hers).size() == 2 && hers == 0, "from down there: hers and the upper one");
+    small.draw(158, 158, 2000);
+    const auto hers_small = small.pix;
+    big.keys['W'] = 1;                                  // (the keyboard's help, whatever was used before)
+    big.draw(640, 360, 1984);
+    big.keys['W'] = 0;
+    big.v.shown(big.v.user, 0);
+    big.v.shown(big.v.user, 1);
+    big.draw(640, 360, 2000);
+    const auto mine = big.pix;
+    big.keys[VK_NEXT] = 3;                              // (pressed)
+    check(big.draw(640, 360, 2016) && big.pix != mine, "page down: the other storey");
+    big.keys[VK_NEXT] = 1;                              // (held)
+    check(!big.draw(640, 360, 2032), "holding it does nothing more");
+    const auto lower = big.pix;
+    big.keys[VK_NEXT] = 3;
+    big.draw(640, 360, 2048);
+    check(big.pix == lower, "there is no other further down");
+    big.keys[VK_NEXT] = 0;
+    small.draw(158, 158, 2100);
+    check(small.pix == hers_small, "the minimap stays with her");
+    big.keys[VK_PRIOR] = 3;
+    check(big.draw(640, 360, 2064) && big.pix == mine, "page up: hers again");
+    big.keys[VK_PRIOR] = 0;
+    big.keys[VK_SHIFT] = 1;
+    big.in.wheel = -1;
+    big.draw(640, 360, 2080);
+    check(big.pix == lower, "shift and the wheel: the same, without zooming");
+    big.keys[VK_SHIFT] = 0;
+    big.in.wheel = 0;
+    big.keys[VK_SPACE] = 3;
+    check(big.draw(640, 360, 2096) && big.pix == mine, "back to Lara: to her storey too");
+    big.keys[VK_SPACE] = 0;
+    big.in.pad_pressed = big.in.pad_held = 0x100;
+    check(big.draw(640, 360, 2112) && big.pix != mine, "LB: down");
+    big.in.pad_pressed = big.in.pad_held = 0;
+    big.v.shown(big.v.user, 0);
+    big.v.shown(big.v.user, 1);
+    big.keys['W'] = 1;                                  // (the keyboard's help again)
+    big.draw(640, 360, 2128);
+    big.keys['W'] = 0;
+    big.keys[VK_SPACE] = 3;
+    big.draw(640, 360, 2144);
+    check(big.pix == mine, "opened again: hers");
+}
+
 // Behind what is shut. Rooms 0 and 1 with a door between; two holes in room 1's floor, room 2 four clicks below. Items: 0 a trapdoor
 // over both holes, 1 and 2 medipacks under them, 3 one under the floor beside them, 4 a lever just behind the door, 5 the door, 6 a
 // medipack in room 1, 7 nothing yet.
@@ -1513,18 +1627,44 @@ static void real_level(const char* file, int number) {
     write_png("minimap.png", small.pix, 238, 238);
     printf("the minimap: %.1f ms\n", small.ms);
 
+    // Each storey, from where she starts.
+    {
+        Shown floor("map");
+        floor.v.shown(floor.v.user, 1);
+        int hers = 0;
+        const int n = static_cast<int>(trmap::storeys(view(), p.y, &hers).size());
+        printf("%d storeys, hers is %d\n", n, hers);
+        CHECK(n < 40);
+        CHECK(floor.draw(1280, 720, 8000));
+        write_png("storey_hers.png", floor.pix, floor.w, floor.h);
+        for (const int key : {VK_PRIOR, VK_NEXT})
+            for (int i = 1; i <= 2; ++i) {
+                floor.keys[key] = 3;
+                if (key == VK_NEXT && i == 1) floor.keys[VK_SPACE] = 3;
+                floor.draw(1280, 720, 8000 + 16 * i);
+                floor.keys[key] = floor.keys[VK_SPACE] = 0;
+                write_png((std::string(key == VK_PRIOR ? "storey_up" : "storey_down") + std::to_string(i) + ".png").c_str(), floor.pix, floor.w, floor.h);
+            }
+    }
+
     // On a floor that kills and on spikes, and two blocks from each secret, to be looked at (once to be found, once found).
     const trmap::Level now = view();
     g_rows.at("secrets").value = 1;
     // (3, 4: two blocks from a trap, where a current is)
-    static const char* const kNames[] = {"", "deadly", "spikes", "trap", "current"};
-    for (const int danger : {1, 2, 3, 4})
+    static const char* const kNames[] = {"", "deadly", "spikes", "trap", "current", "bridge"};
+    const auto bridged = [&](size_t r, int k) {
+        return std::any_of(now.decks.begin(), now.decks.end(), [&](const trmap::Deck& d) { return d.room == static_cast<int>(r) && d.idx == k; });
+    };
+    for (const int danger : {1, 2, 3, 4, 5})
         for (size_t r = 0, done = 0; r < now.rooms.size() && !done; ++r) {
             const trmap::Room& R = now.rooms[r];
             for (int k = 0; k < R.sectors() && !R.twin && !done; ++k) {
-                if (!(danger == 3 ? R.trap[k] != 0 : danger == 4 ? R.flow[k] >= 0 : R.danger[k] == danger) || R.floor[k] == trmap::kWall || !R.seen[k]) continue;
+                if (!(danger == 3 ? R.trap[k] != 0 : danger == 4 ? R.flow[k] >= 0 : danger == 5 ? bridged(r, k) : R.danger[k] == danger) || R.floor[k] == trmap::kWall || !R.seen[k]) continue;
                 done = 1;
-                stand(static_cast<int>(r), R.x + k / R.nz * 1024 + 512, trmap::floor_y(R, k, 512, 512), R.z + k % R.nz * 1024 + 512, 0x2000);
+                int on = trmap::floor_y(R, k, 512, 512);
+                for (const trmap::Deck& d : now.decks)          // (on the bridge, not under it)
+                    if (danger == 5 && d.room == static_cast<int>(r) && d.idx == k) on = d.y_at(512, 512);
+                stand(static_cast<int>(r), R.x + k / R.nz * 1024 + 512, on, R.z + k % R.nz * 1024 + 512, 0x2000);
                 ticks();
                 Shown near_by("map"), round("minimap");
                 near_by.v.shown(near_by.v.user, 1);
@@ -1615,6 +1755,39 @@ static int currents_beside(const LevelFile& p, const trmap::Level& all, const ch
     return flows;
 }
 
+// The bridges of a level: how high the mod says they are, and where the game's own functions put her feet when she stands there. How many.
+static int bridges_beside(const trmap::Level& all, const char* name) {
+    // What its objects say the floor is: the three bridges, the drawbridge (OBJECT_INFO + 0x20).
+    static const uint32_t kFloors[3][4] = {{0x33F40, 0x33F80, 0x34020, 0}, {0x60EA0, 0x60EE0, 0x60F80, 0x60A90}, {0x94FD0, 0x95030, 0x950F0, 0}};
+    const uint32_t* const fn = kFloors[tomb::now == &tomb::TR1 ? 0 : tomb::now == &tomb::TR2 ? 1 : 2];
+    const auto known = [&](bool on) {
+        for (int i = 0; i < 4; ++i)
+            if (fn[i]) put<uint8_t*>(g_base, tomb::now->objects + static_cast<size_t>(i < 3 ? tomb::now->bridge + i : tomb::now->drawbridge) * tomb::OBJECT_STRIDE + 0x20, on ? g_base + fn[i] : nullptr);
+    };
+    const auto get_floor = reinterpret_cast<const uint8_t* (*)(int, int, int, int16_t*)>(g_base + tomb::now->get_floor);
+    const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
+    known(true);
+    int asked = 0, other = 0, not_there = 0;
+    for (const trmap::Deck& d : all.decks) {
+        const trmap::Room& R = all.rooms[d.room];
+        for (const auto& [fx, fz] : {std::pair(512, 512), std::pair(100, 300), std::pair(900, 200), std::pair(300, 1000)}) {
+            const int x = R.x + d.idx / R.nz * 1024 + fx, z = R.z + d.idx % R.nz * 1024 + fz, y = d.y_at(fx, fz);
+            int16_t room = static_cast<int16_t>(d.room);
+            const uint8_t* s = get_floor(x, y - 8, z, &room);
+            const int height = get_height(s, x, y - 8, z);
+            ++asked;
+            if (height == y) continue;
+            if (height == trmap::floor_y(R, d.idx, fx, fz) || height > y + 1024) ++not_there;      // (nothing in the floor data says that there is one)
+            else ++other;
+            if (fx == 512) printf("  room %d, sector %d: %d, not %d\n", d.room, d.idx, height, y);
+        }
+    }
+    known(false);
+    if (asked) printf("%s: %zu sectors with a bridge; %d places, %d of another height, %d where the game has none\n", name, all.decks.size(), asked, other, not_there);
+    CHECK(!other && !not_there);
+    return static_cast<int>(all.decks.size());
+}
+
 // The game's own GetFloor and GetHeight, from a copy of its DLL that is not started, beside what the mod makes of the same
 // places: the shapes of rooms, sectors and floor data are the ones in src/games.h.
 static void floors(const char* dll, int count, char** files) {
@@ -1628,12 +1801,18 @@ static void floors(const char* dll, int count, char** files) {
     const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
     uint32_t seed = 1;
     const auto random = [&](int n) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 8) % n; };
-    int all_vehicles = 0, all_secrets = 0, all_flows = 0, all_traps = 0;
+    int all_vehicles = 0, all_secrets = 0, all_flows = 0, all_traps = 0, all_decks = 0;
     for (int i = 0; i < count; ++i) {
         LevelFile p;
         trmap::Level L;
         CHECK(p.load(files[i]));
         if (p.room < 0) continue;
+        for (int n = 0; n < p.item_count; ++n) {             // (its drawbridges open)
+            uint8_t* it = p.items.data() + static_cast<size_t>(n) * tomb::ITEM_STRIDE;
+            int16_t object;
+            memcpy(&object, it + tomb::ITEM_OBJECT, 2);
+            if (tomb::now->drawbridge && object == tomb::now->drawbridge) put<int16_t>(it, tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
+        }
         game_memory(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data());
         CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &L));
         // Once she has seen every floor, every vehicle of the level is on the map: also those on and under water.
@@ -1658,6 +1837,8 @@ static void floors(const char* dll, int count, char** files) {
         all_vehicles += vehicles;
         trmap::read_floors(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data(), currents_of(p), &all);
         all_flows += currents_beside(p, all, strrchr(files[i], '\\') + 1);
+        trmap::read_items(p.rooms.data(), p.room_count, p.items.data(), &all);
+        all_decks += bridges_beside(all, strrchr(files[i], '\\') + 1);
         int traps = 0;
         for (const uint32_t t : all.traps) traps += all.rooms[t >> 16].trap[t & 0xFFFF] == 1 && all.rooms[t >> 16].floor[t & 0xFFFF] != trmap::kWall;
         if (traps) printf("%s: %d floors with a trap\n", strrchr(files[i], '\\') + 1, traps);
@@ -1707,7 +1888,7 @@ static void floors(const char* dll, int count, char** files) {
     }
     CHECK((all_vehicles > 0) == (tomb::now->vehicle != 0));
     printf("%d floors with a current, %d with a trap in all\n", all_flows, all_traps);
-    CHECK(all_flows > 100 && all_traps > 50);
+    CHECK(all_flows > 100 && all_traps > 50 && all_decks > 20);
     printf("%d secrets in all\n", all_secrets);
     CHECK((all_secrets > 0) == (tomb::now->secrets != 0));
 }
@@ -1768,6 +1949,7 @@ int main(int argc, char** argv) {
     secrets_tests();
     dangers_tests();
     letters_tests();
+    storeys_tests();
     shut_tests();
     return finish();
 }

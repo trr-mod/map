@@ -604,8 +604,10 @@ void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint
         std::fill(R.flow.begin(), R.flow.end(), -1);
     }
     std::vector<std::vector<int>> ways;                            // (by camera: many floors go to each)
+    out->named.assign(0x400, 0);
     each_trigger(rooms, count, fd, [&](int type, int, int action, int target, int room, int k) {
         Room& R = out->rooms[room];
+        if (action == kActObject) out->named[target] = 1;
         if (k >= R.sectors() || R.pit[k] != kNoRoom) return;       // (the game goes by the lowest floor: over a hole nothing happens)
         if (action == kActCurrent && currents.cameras && (type == kTrigTrigger || type == kTrigAnti)) {
             const int x = R.x + k / R.nz * kSector + 512, z = R.z + k % R.nz * kSector + 512;
@@ -723,9 +725,46 @@ void add_lane(const Level& L, int room, int x, int y, int z, int yaw, std::vecto
 
 }  // namespace
 
+int Deck::y_at(int fx, int fz) const {
+    const int down = side == 0 ? 1023 - fx : side == 1 ? fz : side == 2 ? fx : 1023 - fz;
+    return y + (down * fall >> 2);
+}
+
+// Adds a bridge at (x, z), whose item is in `room`: where she stands on it, and the holes over it, as far up as things are seen through one.
+static void add_deck(const Level& L, int room, int x, int z, Deck d, std::vector<Deck>* to) {
+    const int n = static_cast<int>(L.rooms.size()), y = d.y_at(512, 512);
+    int r = room, k = 0;
+    if (!locate(L, x, y - kClick, z, &r, &k)) return;
+    for (int up = 0; up < 8; ++up) {
+        const Room& R = L.rooms[r];
+        if (R.floor[k] == kWall || R.door[k] >= 0 || R.water || R.swamp || (up && y - R.floor[k] * kClick > 6 * kClick)) break;
+        d.room = r;
+        d.idx = k;
+        to->push_back(d);
+        const int above = R.sky[k];
+        if (above == kNoRoom || above >= n) break;
+        r = above;
+        k = plain_index(L.rooms[r], x, z);
+    }
+}
+
+const Deck* deck_at(const Level& L, int room, int idx, int y) {
+    const auto before = [](const Deck& d, const std::pair<int, int>& at) { return d.room != at.first ? d.room < at.first : d.idx < at.second; };
+    const Room& R = L.rooms[room];
+    const Deck* best = nullptr;
+    int far = R.pit[idx] == kNoRoom ? std::abs(floor_y(R, idx, 512, 512) - y) : 0x7FFFFFFF;
+    for (auto d = std::lower_bound(L.decks.begin(), L.decks.end(), std::pair(room, idx), before); d != L.decks.end() && d->room == room && d->idx == idx; ++d)
+        if (const int dist = std::abs(d->y_at(512, 512) - y); dist <= far) {
+            far = dist;
+            best = &*d;
+        }
+    return best;
+}
+
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding) {
     std::vector<Mark> next;
     std::vector<uint32_t> traps;
+    std::vector<Deck> decks;
     const std::vector<Level::Slab> slabs = std::move(out->slabs);
     out->slabs.clear();
     if (rooms && items && count == static_cast<int>(out->rooms.size())) {
@@ -746,6 +785,15 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
                     const Room& R = out->rooms[i];
                     const int k = plain_index(R, x, z);
                     if (R.floor[k] != kWall && R.door[k] < 0) traps.push_back(static_cast<uint32_t>(i) << 16 | static_cast<uint32_t>(k));
+                }
+                const int side = (rd<uint16_t>(it, tomb::ITEM_ROT_Y) + 0x2000) >> 14 & 3;
+                const bool solid = static_cast<size_t>(idx) >= out->named.size() || out->named[idx];
+                if (solid && m.object >= tomb::now->bridge && m.object < tomb::now->bridge + 3) {
+                    // (turned by 0 its lower edge is the west one, by a quarter the north one...)
+                    add_deck(*out, i, x, z, {-1, 0, y, static_cast<uint8_t>(m.object - tomb::now->bridge), static_cast<uint8_t>(side)}, &decks);
+                } else if (tomb::now->drawbridge && m.object == tomb::now->drawbridge && rd<int16_t>(it, tomb::ITEM_STATE) == tomb::DOOR_STATE_OPEN) {
+                    for (const int far : {1, 2})
+                        add_deck(*out, i, x + ((side == 3) - (side == 1)) * far * kSector, z + ((side == 2) - (side == 0)) * far * kSector, {-1, 0, y, 0, 0}, &decks);
                 }
                 if (const tomb::Trap* t = trap_of(m.object, out->number); t && status != tomb::ITEM_STATUS_MASK && !(t->sort == tomb::kTrapOnce && status == tomb::ITEM_STATUS_DONE)) {
                     if (t->sort == tomb::kTrapLane) add_lane(*out, i, x, y, z, static_cast<uint16_t>(rd<int16_t>(it, tomb::ITEM_ROT_Y)), &traps);
@@ -768,8 +816,10 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
     }
     std::sort(traps.begin(), traps.end());
     traps.erase(std::unique(traps.begin(), traps.end()), traps.end());
-    const bool floors = slabs != out->slabs || traps != out->traps;
+    std::sort(decks.begin(), decks.end(), [](const Deck& a, const Deck& b) { return a.room != b.room ? a.room < b.room : a.idx != b.idx ? a.idx < b.idx : a.y < b.y; });
+    const bool floors = slabs != out->slabs || traps != out->traps || decks != out->decks;
     out->traps.swap(traps);
+    out->decks.swap(decks);
     for (Room& R : out->rooms) std::fill(R.trap.begin(), R.trap.end(), uint8_t(0));
     for (const uint32_t t : out->traps) out->rooms[t >> 16].trap[t & 0xFFFF] = 1;
     const auto first = std::find_if(out->marks.begin(), out->marks.end(), loose);
@@ -1078,9 +1128,11 @@ void fill_rect(uint32_t* pix, int w, int h, int x0, int y0, int x1, int y1, uint
     }
 }
 
-// How much of a sector `dist` units above or below her feet shows: her own level fully, other levels faded.
-float layer_alpha(int dist) {
-    if (dist <= 1280) return 1.f;
+// How much of a sector `dist` units above or below her feet shows: her own level fully, other levels faded. `alone`: hardly at all.
+constexpr int kStorey = 1280;
+float layer_alpha(int dist, bool alone) {
+    if (dist <= kStorey) return 1.f;
+    if (alone) return 0.13f;
     return clampf(1.f - (dist - 1280) / 4096.f * 0.75f, 0.25f, 1.f);
 }
 
@@ -1152,6 +1204,49 @@ void glow(uint32_t* pix, int w, int h, double cx, double cy, double rad, float r
 }
 
 }  // namespace
+
+std::vector<int> storeys(const Level& L, int y, int* hers) {
+    std::vector<int> at;                                 // the height of every floor she has seen
+    for (int r = 0; r < static_cast<int>(L.rooms.size()); ++r) {
+        const Room& R = L.rooms[r];
+        for (int k = 0; k < R.sectors() && !R.twin; ++k) {
+            if (!R.seen[k] || R.floor[k] == kWall || R.door[k] >= 0) continue;
+            int sr, sk;
+            if (const Deck* d = deck_at(L, r, k, y)) at.push_back(d->y_at(512, 512));
+            else if (ground_at(L, r, k, &sr, &sk) != kHole) at.push_back(floor_y(R, k, 512, 512));
+        }
+    }
+    std::sort(at.begin(), at.end());
+    // From hers on: the next floors out of sight from there, with those up to a block further on; from the middle of them. Fewer than four are no storey.
+    const auto go = [&](bool up) {
+        std::vector<int> found;
+        for (int from = y;;) {
+            const int edge = up ? from - kStorey : from + kStorey;
+            // (y grows downward: up is towards the beginning)
+            size_t i = up ? std::lower_bound(at.begin(), at.end(), edge) - at.begin() : std::upper_bound(at.begin(), at.end(), edge) - at.begin();
+            if (up ? i == 0 : i == at.size()) return found;
+            if (up) --i;
+            size_t end = i, count = 0;
+            while (std::abs(at[end] - at[i]) <= kSector) {
+                ++count;
+                if (up ? end == 0 : end + 1 == at.size()) break;
+                up ? --end : ++end;
+            }
+            if (count >= 4) {
+                from = at[up ? i - count / 2 : i + count / 2];
+                found.push_back(from);
+            } else {
+                from = up ? at[i] - 1 + kStorey : at[i] + 1 - kStorey;       // (past that one only)
+            }
+        }
+    };
+    std::vector<int> all = go(false);
+    std::reverse(all.begin(), all.end());
+    *hers = static_cast<int>(all.size());
+    all.push_back(y);
+    for (const int up : go(true)) all.push_back(up);
+    return all;
+}
 
 void arrow(uint32_t* pix, int w, int h, double cx, double cy, double yaw, double size, float r, float g, float b) {
     const double dx = std::sin(yaw), dy = -std::cos(yaw);   // forward, on screen
@@ -1484,7 +1579,7 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
                 continue;
             }
             if (v.clip <= 0.0 && (px < -4 * s || py < -4 * s || px > w + 4 * s || py > h + 4 * s)) continue;
-            const float la = std::max(0.45f, layer_alpha(std::abs(m.y - v.lara_y)));
+            const float la = std::max(v.storey ? 0.16f : 0.45f, layer_alpha(std::abs(m.y - v.lara_y), v.storey));
             if (door) {
                 // A bar across the doorway (along the door's face), a square for a hatch in the floor or ceiling.
                 const Rgb bc = door_colour(m);
@@ -1566,16 +1661,17 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
     for (size_t i = 0, n = static_cast<size_t>(w) * h; i < n; ++i) pix[i] = bg;
 
     // Every explored floor, the farthest from her height first, so her own level ends up on top.
-    struct Cell { int dist; int room; int idx; int fy; };
+    struct Cell { int dist; int room; int idx; int fy; const Deck* deck; };
     std::vector<Cell> cells;
-    const int ref = v.lara ? v.lara_y : 0;
+    const int ref = v.storey ? v.from_y : v.lara ? v.lara_y : 0;
     for (int r = 0; r < static_cast<int>(L.rooms.size()); ++r) {
         const Room& R = L.rooms[r];
         if (R.twin) continue;
         for (int k = 0; k < R.sectors(); ++k) {
             if (!R.seen[k] || R.floor[k] == kWall || R.door[k] >= 0) continue;
-            const int fy = floor_y(R, k, 512, 512);
-            cells.push_back({std::abs(fy - ref), r, k, fy});
+            const Deck* deck = deck_at(L, r, k, ref);
+            const int fy = deck ? deck->y_at(512, 512) : floor_y(R, k, 512, 512);
+            cells.push_back({std::abs(fy - ref), r, k, fy, deck});
         }
     }
     std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) {
@@ -1595,10 +1691,11 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         const int X0 = static_cast<int>(std::floor(sx0 + 0.5)), X1 = static_cast<int>(std::floor(sx0 + S + 0.5));
         const int Y0 = static_cast<int>(std::floor(sy1 - S + 0.5)), Y1 = static_cast<int>(std::floor(sy1 + 0.5));
         if (X1 <= 0 || X0 >= w || Y1 <= 0 || Y0 >= h || X1 <= X0 || Y1 <= Y0) continue;
-        const float la = layer_alpha(c.dist);
-        int sr, sk;
-        const Ground ground = ground_at(L, c.room, c.idx, &sr, &sk);
-        const Shape* const shape = R.shape_of(c.idx);
+        const float la = layer_alpha(c.dist, v.storey);
+        // (a bridge is a floor like any other, and hides what is under it)
+        int sr = c.room, sk = c.idx;
+        const Ground ground = c.deck ? kFloor : ground_at(L, c.room, c.idx, &sr, &sk);
+        const Shape* const shape = c.deck ? nullptr : R.shape_of(c.idx);
         const bool cut = shape && shape->floor_cut != kWhole;           // (half of it can be a hole)
         const bool under = sr != c.room;                                // water seen from above: what is at its bottom counts, once seen
         const bool halved = cut && (ground == kHole || under);
@@ -1610,7 +1707,7 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         // (one she has already is a floor like any other)
         const uint8_t secret = v.secrets && known && T.secret[tk] != kNoSecret && !(L.secrets_found >> T.secret[tk] & 1) ? T.secret[tk] : kNoSecret;
         // (water that kills does so wherever she falls into it: its surface is enough)
-        const uint8_t danger = v.dangers && (known || T.danger[tk] == kDeadly) ? T.danger[tk] : uint8_t(kNoDanger);
+        const uint8_t danger = v.dangers && !c.deck && (known || T.danger[tk] == kDeadly) ? T.danger[tk] : uint8_t(kNoDanger);
         // Its colour, and that of each half where she slides. The higher the lighter, but water much less: how light it is says how deep.
         Rgb whole = halved ? (R.water ? kDeep : kSand) : ground == kTight ? kLow : ground == kWade || ground == kSwim ? wet : kSand;
         const float deep = !halved && (ground == kWade || ground == kSwim) ? 0.35f : 1.f;
@@ -1618,7 +1715,7 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         struct { bool on; int dx, dz; } slide[2] = {};
         Rgb half[2] = {whole, whole};
         for (int i = 0; i < 2; ++i) {
-            slide[i].on = danger != kDeadly && (halved ? shape->floor[i].solid && !R.water : ground == kFloor || ground == kWade) &&
+            slide[i].on = danger != kDeadly && !c.deck && (halved ? shape->floor[i].solid && !R.water : ground == kFloor || ground == kWade) &&
                           slides(T, tk, i, &slide[i].dx, &slide[i].dz);
             if (slide[i].on) half[i] = steep(whole);
             if (secret != kNoSecret) half[i] = mix(half[i], kSecretFloor, kSecretMix);
@@ -1627,10 +1724,10 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         }
         const Rgb base = hole ? kDark : halved ? below : half[0];
         const float fa = la * (hole ? 0.55f : 0.96f);
-        const Shape* const form = T.shape_of(tk);
-        const bool sloped = S >= 6.0 && (halved || (!hole && ((form && form->floor_cut != kWhole) || T.tilt_x[tk] || T.tilt_z[tk])));
+        const Shape* const form = c.deck ? nullptr : T.shape_of(tk);
+        const bool sloped = S >= 6.0 && (c.deck ? c.deck->fall != 0 : halved || (!hole && ((form && form->floor_cut != kWhole) || T.tilt_x[tk] || T.tilt_z[tk])));
         // (seen from above, water is as high as its surface)
-        const auto height = [&](int fx, int fz) { return under && !halved ? c.fy : floor_y(T, tk, fx, fz); };
+        const auto height = [&](int fx, int fz) { return c.deck ? c.deck->y_at(fx, fz) : under && !halved ? c.fy : floor_y(T, tk, fx, fz); };
         const int ys = std::max(0, Y0), ye = std::min(h, Y1), xs = std::max(0, X0), xe = std::min(w, X1);
         if (!sloped) {
             const float k = hole ? 1.f : bright(ref - c.fy);
@@ -1657,7 +1754,8 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         // What is written on it, one thing only: a secret, a trap, where she slides to, where a current pushes her.
         const bool room_for = v.letters && S >= 9.0;
         bool trap = false;
-        const int flow = room_for ? flow_at(L, c.room, c.idx, &trap) : -1;
+        const int flow = room_for && !c.deck ? flow_at(L, c.room, c.idx, &trap) : -1;
+        if (c.deck) trap = R.trap[c.idx] != 0;
         const bool dark = danger == kNoDanger && (ground == kSwim || hole);
         if (!room_for) {
         } else if (secret != kNoSecret) {
@@ -1697,7 +1795,15 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
                 const int nb = nzi + nxi * R.nz;
                 if (R.door[nb] >= 0) kind = 0;
                 else if (R.floor[nb] == kWall) kind = 1;
-                else if (!hole && !under && R.pit[nb] == kNoRoom && (R.floor[nb] - R.floor[c.idx]) * kClick >= 2 * kClick) {
+                else if (const Deck* other = c.deck || !hole ? deck_at(L, c.room, nb, ref) : nullptr; c.deck || other) {
+                    // (beside a bridge: how high it is, and a hole is a drop too)
+                    const int mine = c.deck ? c.fy : R.floor[c.idx] * kClick;
+                    const int its = other ? other->y_at(512, 512) : R.pit[nb] != kNoRoom ? mine + 2 * kClick : R.floor[nb] * kClick;
+                    if (!under && its - mine >= 2 * kClick) {
+                        kind = 2;
+                        t = tl;
+                    }
+                } else if (!hole && !under && R.pit[nb] == kNoRoom && (R.floor[nb] - R.floor[c.idx]) * kClick >= 2 * kClick) {
                     kind = 2;
                     t = tl;
                 }
@@ -1720,6 +1826,7 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
         mv.oy = h * 0.5;
         mv.ppu = v.ppu;
         mv.lara_y = ref;
+        mv.storey = v.storey;
         mv.icon = clampf(static_cast<float>(S * 0.30), 7.f, 13.f);
         mv.now_ms = v.now_ms;
         paint_marks(L, mv, pix, w, h);

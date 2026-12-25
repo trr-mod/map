@@ -97,6 +97,16 @@ bool mark_urgent(const Mark& m);
 // A door or hatch she cannot just walk through: shut, and a key, a puzzle piece, a lever or something else opens it.
 bool mark_locked(const Mark& m);
 
+// A bridge, on one sector: where she stands on it, or where she sees it through the hole over it.
+struct Deck {
+    int room = -1, idx = 0;
+    int y = 0;                            // world y of its highest edge
+    uint8_t fall = 0;                     // clicks down from there to the other edge
+    uint8_t side = 0;                     // the lower edge: 0 west, 1 north, 2 east, 3 south
+    int y_at(int fx, int fz) const;
+    bool operator==(const Deck&) const = default;
+};
+
 struct Level {
     int number = -1;
     uint32_t hash = 0;
@@ -108,6 +118,8 @@ struct Level {
     };
     std::vector<Slab> slabs;              // floors that fall when she steps on them, those still there
     std::vector<uint32_t> traps;          // the sectors with a Room::trap, room * 65536 + index, in order
+    std::vector<Deck> decks;              // by room and index
+    std::vector<uint8_t> named;           // by item: 1 = some trigger names it. A bridge that none does is only to be looked at
     uint32_t secrets_found = 0;           // a bit for each: hers already
 };
 
@@ -144,6 +156,11 @@ uint32_t secrets_seen(const Level& L);
 uint32_t dangers_seen(const Level& L);
 // What sector `idx` of room `room` is for her. *stand_room, *stand_idx: the sector she would stand on there, for water its bottom.
 Ground ground_at(const Level& L, int room, int idx, int* stand_room, int* stand_idx);
+// The bridge to be drawn on that sector when looking from the height `y`: the nearest to it, null if the floor is nearer or there is none.
+const Deck* deck_at(const Level& L, int room, int idx, int y);
+// The storeys of what she has seen: heights to look from, hers (`y`) and those above and below it, from the lowest to the highest.
+// *hers: which one is hers.
+std::vector<int> storeys(const Level& L, int y, int* hers);
 // Does she slide down that side (0, 1: Shape) of the floor? *dx, *dz: where to, one of the four directions, as the game does it.
 bool slides(const Room& r, int idx, int side, int* dx, int* dz);
 // Where a current pushes her on sector `idx` of room `room`, as Room::flow: that at the bottom of the water. *trap: is there one, at the bottom
@@ -175,7 +192,7 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
 // floor data `fd` what opens each door and hatch. found / used of a marker for the same item already in out->marks are
 // kept. The live state (done, have, hidden, start_state) is the caller's.
 void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
-// Reads what lies about to be picked up and the vehicles into out->marks, after the others, and the slabs and traps: what is in the rooms' item lists now, so
+// Reads what lies about to be picked up and the vehicles into out->marks, after the others, and the slabs, traps and bridges: what is in the rooms' item lists now, so
 // what she has picked up is gone, what an enemy has dropped is there, and a vehicle is where she left it. `riding`: the item of the
 // one she is on, -1 none: hidden, she is there herself. found is kept. True when anything that is shown is different.
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding = -1);
@@ -203,6 +220,8 @@ struct View {
     float bg_alpha = 0.90f;      // the background's opacity
     int lara_x = 0, lara_y = 0, lara_z = 0;
     int lara_yaw = 0;            // 65536 = 360 degrees; 0 = +z (up on the map), 0x4000 = +x (right)
+    bool storey = false;         // look from the height `from_y` instead of hers, with all that is not near it barely visible
+    int from_y = 0;
     Show show;                   // draw these markers (under her marker)
     bool secrets = false;        // the floors that give a secret she has not found yet in another colour, with an S
     bool dangers = false;        // those that kill in red, those with spikes in purple, a T where there is a trap
@@ -219,6 +238,7 @@ void paint(const Level& L, const View& v, uint32_t* pix);
 struct MarkView {
     double cx = 0.0, cz = 0.0, ox = 0.0, oy = 0.0, ppu = 0.02, rot = 0.0, clip = 0.0;
     int lara_y = 0;              // markers on other storeys are faded
+    bool storey = false;         // as View's: much more so
     double icon = 9.0;           // icon radius, pixels
     uint32_t now_ms = 0;
     Show show;

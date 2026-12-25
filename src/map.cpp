@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.10", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.11", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -45,6 +45,7 @@ struct Signature {
 
 double cx = 0, cz = 0;                   // the world position in its middle
 double zoom = 0;                         // pixels a world unit; 0 = not chosen yet
+int storey = 0;                          // the one it shows: 0 hers, 1 the next one up...
 bool pad_used = false;                   // the help line names the pad's buttons
 
 bool map_ready() { return trml::in_level() && level::now().level; }
@@ -52,6 +53,7 @@ bool map_ready() { return trml::in_level() && level::now().level; }
 void centre(const level::Pose& p) {
     cx = p.x;
     cz = p.z;
+    storey = 0;
 }
 
 void map_shown(bool open) {
@@ -158,9 +160,10 @@ bool map_draw(const TrmlFrame& f) {
     // Where it looks: three quarters of its height a second; the zoom doubles in a third of one.
     const double least = f.h / (160.0 * trmap::kSector), most = f.h / (6.0 * trmap::kSector);
     if (zoom <= 0) zoom = f.h / (32.0 * trmap::kSector);
-    const double in_out = held({VK_ADD, VK_OEM_PLUS, VK_PRIOR, 'E'}) - held({VK_SUBTRACT, VK_OEM_MINUS, VK_NEXT, 'Q'}) +
+    const double in_out = held({VK_ADD, VK_OEM_PLUS, 'E'}) - held({VK_SUBTRACT, VK_OEM_MINUS, 'Q'}) +
                           in.trigger_r - in.trigger_l;
-    zoom = std::clamp(zoom * std::pow(1.25, in.wheel) * std::exp2(in_out * in.dt * 3), least, most);
+    const bool by_storey = held({VK_SHIFT});              // (the wheel)
+    zoom = std::clamp(zoom * std::pow(1.25, by_storey ? 0 : in.wheel) * std::exp2(in_out * in.dt * 3), least, most);
     const double step = 0.75 * f.h / zoom * in.dt;
     cx += (held({'D', VK_RIGHT}) - held({'A', VK_LEFT}) + in.stick_x) * step;
     cz += (held({'W', VK_UP}) - held({'S', VK_DOWN}) + in.stick_y) * step;
@@ -170,14 +173,18 @@ bool map_draw(const TrmlFrame& f) {
     }
     if (in.right_pressed || (in.keys[VK_SPACE] & 2) || (in.keys['C'] & 2) || (in.pad_pressed & 0x1000)) centre(now.pose);
     if (in.pad_held || in.stick_x != 0 || in.stick_y != 0 || in_out != std::round(in_out)) pad_used = true;
-    else if (in.mouse_dx || in.mouse_dy || in.wheel || held({'W', 'A', 'S', 'D', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT})) pad_used = false;
+    else if (in.mouse_dx || in.mouse_dy || in.wheel || held({'W', 'A', 'S', 'D', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT})) pad_used = false;
+
+    int hers = 0;
+    std::vector<int> heights;
+    storey += ((in.keys[VK_PRIOR] & 2) || (in.pad_pressed & 0x200)) - ((in.keys[VK_NEXT] & 2) || (in.pad_pressed & 0x100)) + (by_storey ? in.wheel : 0);
 
     const trmap::Show show = show_now();
     const char* const language = trml::language();
     static Signature sig;
     sig.begin();
     for (const double v : {double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
-                           double(now.pose.yaw), as_number(show), double(pad_used)})
+                           double(now.pose.yaw), as_number(show), double(pad_used), double(storey)})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
     sig.drawn();
@@ -195,6 +202,10 @@ bool map_draw(const TrmlFrame& f) {
     v.lara_y = now.pose.y;
     v.lara_z = now.pose.z;
     v.lara_yaw = now.pose.yaw;
+    heights = trmap::storeys(*now.level, now.pose.y, &hers);
+    storey = std::clamp(storey, -hers, static_cast<int>(heights.size()) - 1 - hers);
+    v.storey = storey != 0;
+    v.from_y = heights[hers + storey];
     v.show = show;                           // (no pings: the game stands still)
     v.secrets = show.secrets;
     v.dangers = show.dangers;
@@ -207,6 +218,12 @@ bool map_draw(const TrmlFrame& f) {
     snprintf(other, sizeof other, tr("Level %d"), now.level->number);
     const std::string& name = level_name(game_text, language, now.level->number);
     draw_text(p, name.empty() ? other : name.c_str(), FACE_TITLE, std::max(18, f.h * 40 / 1000), margin, margin + f.h * 17 / 1000, ALIGN_LEFT, trml::theme().hi);
+    if (heights.size() > 1) {
+        char which[64];
+        snprintf(which, sizeof which, storey ? tr("Storey: %+d") : tr("Storey: Lara's"), storey);
+        draw_text(p, (std::string(which) + "   \xC2\xB7   " + (pad_used ? "LB / RB" : "PgUp / PgDn")).c_str(), FACE_TEXT, small, margin, margin + f.h * 54 / 1000, ALIGN_LEFT,
+                  storey ? trml::theme().hi : trml::theme().muted);
+    }
     const double cs = std::max(14.0, f.h * 0.022), nx = f.w - margin - cs, ny = margin + cs * 1.9;
     const uint32_t north = trml::theme().ink;
     trmap::arrow(p.pix, p.w, p.h, nx, ny, 0, cs, (north >> 16) / 255.f, (north >> 8 & 255) / 255.f, (north & 255) / 255.f);
