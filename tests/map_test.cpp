@@ -411,6 +411,25 @@ static bool g_hooks = false;                            // may the mod have the 
 static int (*g_save_hook)(int) = nullptr;               // what it put there
 static int game_saves(int slot);
 
+// The game's own letters and boxes are drawn by the loader, which has its own tests for them. Here a text is a line as wide as it says, a box is filled.
+static bool g_old = false;                              // is it played with the old graphics?
+static std::vector<std::string> g_lettered;
+static int g_boxes = 0;
+static int fake_write(const TrmlFrame* f, const TrmlText* t) {
+    CHECK(t->size == sizeof(TrmlText) && t->digit >= 8);
+    const int w = static_cast<int>(strlen(t->text)) * t->digit / 2, x = t->x - w * t->align / 2;
+    if (!f) return w;
+    g_lettered.push_back(t->text);
+    for (int i = std::max(0, x); i < std::min(f->w, x + w); ++i) f->pixels[t->y * f->w + i] = 0xFFFFFFFF;
+    return w;
+}
+static int fake_box(const TrmlFrame* f, const TrmlRect* r, int32_t, int32_t) {
+    CHECK(r->x >= 0 && r->y >= 0 && r->w > 0 && r->h > 0 && r->x + r->w <= f->w && r->y + r->h <= f->h);
+    ++g_boxes;
+    for (int y = r->y; y < r->y + r->h; ++y) std::fill_n(f->pixels + y * f->w + r->x, r->w, 0xFF202020u);
+    return 1;
+}
+
 extern "C" const TrmlModInfo* trml_mod_info(void);
 extern "C" int trml_mod_init(const TrmlHost*, TrmlMod*);
 
@@ -446,7 +465,9 @@ static const TrmlHost kHost = {
         *original = reinterpret_cast<void*>(game_saves);
         return 1;
     },
-    [](TrmlMod*, const char* en) { return said(en); }};
+    [](TrmlMod*, const char* en) { return said(en); },
+    [](TrmlMod*, const char*, const char*) { return 1; },
+    [] { return g_old ? 1 : 0; }, fake_write, fake_box};
 
 static uint8_t g_lara[tomb::ITEM_STRIDE];
 static void stand(int room, int x, int y, int z, int yaw = 0) {
@@ -716,6 +737,19 @@ static void mod_tests() {
     g_rows.at("marks").value = 0;
     check(big.draw(640, 360, 1144), "the markers switched off");
     g_rows.at("marks").value = 1;
+    big.draw(640, 360, 1146);
+    {
+        const auto as_now = big.pix;
+        check(g_lettered.empty() && !g_boxes, "with the new graphics it writes by itself");
+        g_old = true;
+        check(big.draw(640, 360, 1148) && big.pix != as_now && !big.draw(640, 360, 1150), "with the old ones it is drawn again, once");
+        const auto has = [](const char* part) { return std::any_of(g_lettered.begin(), g_lettered.end(), [&](const std::string& s) { return s.find(part) != std::string::npos; }); };
+        // (the level's name, N, the help, the key's lines: the one that is not a marker, and four markers)
+        check(g_lettered.size() == 8 && g_lettered[1] == "N" && has("B: close") && has("Lever: pulled  1") && g_boxes == 3, "all its texts in the game's letters, on three of its boxes");
+        g_old = false;
+        g_lettered.clear();
+        check(big.draw(640, 360, 1152) && big.pix == as_now && g_lettered.empty(), "and back, as it was");
+    }
 
     // The minimap: where, how large, when.
     check(mini.place(mini.user, 1280, 720, &r) && r.w == 158 && r.h == 158 && r.x == 18 && r.y == 720 - 158 - 18, "bottom left");
@@ -729,6 +763,13 @@ static void mod_tests() {
     put<int32_t>(g_base, tomb::now->camera_target, 1000);
     ticks();
     check(small.draw(158, 158, 5200), "the camera turns");
+    {
+        const auto as_now = small.pix;
+        g_old = true;
+        check(small.draw(158, 158, 5300) && small.pix != as_now && g_lettered == std::vector<std::string>{"N"}, "the old graphics: its N in the game's letters");
+        g_old = false;
+        check(small.draw(158, 158, 5400) && small.pix == as_now, "and back");
+    }
     g_rows.at("minimap_key").row.on_press(g_rows.at("minimap_key").row.user, "minimap_key");
     check(!mini.place(mini.user, 1280, 720, &r), "its key hides it");
     g_rows.at("open").row.on_press(g_rows.at("open").row.user, "open");

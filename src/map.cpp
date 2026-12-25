@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.11", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.12", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -41,6 +41,28 @@ struct Signature {
     void drawn() { last = now; }
 };
 
+// How its texts look: as the menu's do. So with the game's old graphics they are in its own letters, on its own boxes; the loader has those.
+struct Look {
+    const TrmlFrame& f;
+    const bool old = trml::classic();
+    const TrmlTheme& c = old ? trml::classic_theme() : trml::theme();
+    const uint32_t title = old ? c.title : c.hi, sign = old ? c.base : c.ink, rim = old ? 0x909090 : c.hi;   // (the last two 0xRRGGBB in both)
+
+    static int digit(int px) { return std::max(8, (px * 7 + 5) / 10); }
+    int width(const std::string& s, int px) const { return old ? trml::written_width(s.c_str(), digit(px)) : text_width(s.c_str(), FACE_TEXT, px); }
+    // y: its middle. bare: with nothing but the map behind it, not on a box.
+    void write(const std::string& s, Face face, int px, int x, int y, Align align, uint32_t colour, bool bare = false) const {
+        if (!old) return draw_text({f.pixels, f.w, f.h}, s.c_str(), face, px, x, y, align, colour);
+        trml::write(f, s.c_str(), x, y, {.digit = digit(px), .colour = colour, .align = align == ALIGN_LEFT ? TRML_LEFT : align == ALIGN_CENTRE ? TRML_CENTRE : TRML_RIGHT,
+                                          .edge = bare ? std::max(1, px / 10) : 0});
+    }
+    // Under them, only as the old games had it: a box from left, top to right, bottom.
+    void box(int left, int top, int right, int bottom) const {
+        left = std::max(0, left), top = std::max(0, top), right = std::min(f.w, right), bottom = std::min(f.h, bottom);
+        if (old && right > left && bottom > top) trml::box(f, {left, top, right - left, bottom - top}, TRML_PANEL, 215);
+    }
+};
+
 // ---------------------------------------------------------------- the map
 
 double cx = 0, cz = 0;                   // the world position in its middle
@@ -62,7 +84,7 @@ void map_shown(bool open) {
 }
 
 // The key to the markers, bottom left: a line for each sort she has found, with how many there are (not of the dangers, slopes and waters).
-void paint_legend(const Picture& p, const trmap::Level& level, int margin, const trmap::Show& show) {
+void paint_legend(const Picture& p, const Look& style, const trmap::Level& level, int margin, const trmap::Show& show) {
     using namespace trmap;
     struct Line { const char* name; uint8_t kind, lock; bool have, done; };   // (lock: of an item, its sort)
     static const Line k[] = {
@@ -124,12 +146,14 @@ void paint_legend(const Picture& p, const trmap::Level& level, int margin, const
     const auto text = [&](size_t i) { return std::string(tr(k[i].name)) + (k[i].kind == kMarkFloor && k[i].lock ? "" : "  " + std::to_string(count[i])); };
     int lines = 0, wide = 0;
     for (size_t i = 0; i < std::size(k); ++i)
-        if (count[i]) ++lines, wide = std::max(wide, text_width(text(i).c_str(), FACE_TEXT, px));
+        if (count[i]) ++lines, wide = std::max(wide, style.width(text(i), px));
     if (!lines) return;
     int y = p.h - margin - step * 2;
     const int pad = step / 3, right = std::min(p.w, static_cast<int>(margin + s * 4.2) + wide + pad), top = y - step * (lines - 1) - step / 2 - pad;
-    const uint32_t ground = trml::theme().bottom;
-    for (int j = std::max(0, top); j < std::min(p.h, y + step / 2 + pad); ++j)
+    const uint32_t ground = style.c.bottom;
+    const int bottom = std::min(p.h, y + step / 2 + pad);
+    style.box(margin - pad, top, right, bottom);
+    for (int j = std::max(0, top); j < bottom && !style.old; ++j)
         for (int x = std::max(0, margin - pad); x < right; ++x) {
             uint32_t &d = p.pix[static_cast<size_t>(j) * p.w + x], out = 0;
             for (int c = 0; c < 32; c += 8) out |= (((d >> c & 0xFF) + 3 * (c == 24 ? 0xFF : ground >> c & 0xFF)) / 4) << c;
@@ -145,7 +169,7 @@ void paint_legend(const Picture& p, const trmap::Level& level, int margin, const
         look.lock = k[i].lock;
         if (look.kind == kMarkItem) look.sub = k[i].lock;
         mark_icon(p.pix, p.w, p.h, margin + s * 1.6, y, s, look);
-        draw_text(p, text(i).c_str(), FACE_TEXT, px, static_cast<int>(margin + s * 4.2), y, ALIGN_LEFT, mark_urgent(look) ? trml::theme().hi : trml::theme().ink);
+        style.write(text(i), FACE_TEXT, px, static_cast<int>(margin + s * 4.2), y, ALIGN_LEFT, mark_urgent(look) ? style.c.hi : style.c.ink);
         y -= step;
     }
 }
@@ -181,9 +205,10 @@ bool map_draw(const TrmlFrame& f) {
 
     const trmap::Show show = show_now();
     const char* const language = trml::language();
+    const Look style = {f};
     static Signature sig;
     sig.begin();
-    for (const double v : {double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
+    for (const double v : {double(style.old), double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
                            double(now.pose.yaw), as_number(show), double(pad_used), double(storey)})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
@@ -210,24 +235,26 @@ bool map_draw(const TrmlFrame& f) {
     v.secrets = show.secrets;
     v.dangers = show.dangers;
     v.letters = show.letters;
-    v.bg = trml::theme().bottom;
+    v.bg = style.c.bottom;
     trmap::paint(*now.level, v, f.pixels);
 
     const int margin = std::max(18, f.h * 30 / 1000), small = std::max(11, f.h * 19 / 1000);
     char other[64];
     snprintf(other, sizeof other, tr("Level %d"), now.level->number);
-    const std::string& name = level_name(game_text, language, now.level->number);
-    draw_text(p, name.empty() ? other : name.c_str(), FACE_TITLE, std::max(18, f.h * 40 / 1000), margin, margin + f.h * 17 / 1000, ALIGN_LEFT, trml::theme().hi);
+    std::string name = level_name(game_text, language, now.level->number), which;
+    if (name.empty()) name = other;
     if (heights.size() > 1) {
-        char which[64];
-        snprintf(which, sizeof which, storey ? tr("Storey: %+d") : tr("Storey: Lara's"), storey);
-        draw_text(p, (std::string(which) + "   \xC2\xB7   " + (pad_used ? "LB / RB" : "PgUp / PgDn")).c_str(), FACE_TEXT, small, margin, margin + f.h * 54 / 1000, ALIGN_LEFT,
-                  storey ? trml::theme().hi : trml::theme().muted);
+        snprintf(other, sizeof other, storey ? tr("Storey: %+d") : tr("Storey: Lara's"), storey);
+        which = std::string(other) + "   \xC2\xB7   " + (pad_used ? "LB / RB" : "PgUp / PgDn");
     }
+    const int large = std::max(18, f.h * 40 / 1000), pad = small * 2 / 3;
+    if (style.old) style.box(margin - pad, margin - f.h * 9 / 1000, margin + pad + std::max(style.width(name, large), which.empty() ? 0 : style.width(which, small)), margin + f.h * (which.empty() ? 44 : 70) / 1000);
+    style.write(name, FACE_TITLE, large, margin, margin + f.h * 17 / 1000, ALIGN_LEFT, style.title);
+    if (!which.empty()) style.write(which, FACE_TEXT, small, margin, margin + f.h * 54 / 1000, ALIGN_LEFT, storey ? style.c.hi : style.c.muted);
     const double cs = std::max(14.0, f.h * 0.022), nx = f.w - margin - cs, ny = margin + cs * 1.9;
-    const uint32_t north = trml::theme().ink;
+    const uint32_t north = style.sign;
     trmap::arrow(p.pix, p.w, p.h, nx, ny, 0, cs, (north >> 16) / 255.f, (north >> 8 & 255) / 255.f, (north & 255) / 255.f);
-    draw_text(p, "N", FACE_TEXT, small, static_cast<int>(nx), static_cast<int>(ny - cs * 1.25), ALIGN_CENTRE, trml::theme().ink);
+    style.write("N", FACE_TEXT, small, static_cast<int>(nx), static_cast<int>(ny - cs * 1.25), ALIGN_CENTRE, north, true);
     std::string help;
     const auto say = [&](const std::string& what) { help += (help.empty() ? "" : "   \xC2\xB7   ") + what; };
     if (pad_used) {
@@ -236,8 +263,12 @@ bool map_draw(const TrmlFrame& f) {
         for (const char* what : {tr("drag / W A S D: move"), tr("wheel / + -: zoom"), tr("right click / Space: Lara")}) say(what);
         say((map_key ? map_key.shown() + " / " : "") + tr("Esc: close"));
     }
-    draw_text(p, help.c_str(), FACE_TEXT, small, f.w / 2, f.h - margin, ALIGN_CENTRE, trml::theme().muted);
-    paint_legend(p, *now.level, margin, show);
+    if (style.old) {
+        const int half = style.width(help, small) / 2 + pad, high = f.h * 16 / 1000;
+        style.box(f.w / 2 - half, f.h - margin - high, f.w / 2 + half, f.h - margin + high);
+    }
+    style.write(help, FACE_TEXT, small, f.w / 2, f.h - margin, ALIGN_CENTRE, style.c.muted);
+    paint_legend(p, style, *now.level, margin, show);
     return true;
 }
 
@@ -262,9 +293,10 @@ bool mini_draw(const TrmlFrame& f) {
     const double up = turns ? at.camera : 0, blocks = mini_blocks.get();
     const trmap::Show show = show_now();
     const bool ping = trmap::marks_pinging(*now.level, ms, show);
+    const Look style = {f};
     static Signature sig;
     sig.begin();
-    for (const double v : {double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
+    for (const double v : {double(style.old), double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
                            double(now.version), as_number(show), ping ? double(ms) : 0.0})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
@@ -286,10 +318,10 @@ bool mini_draw(const TrmlFrame& f) {
     v.dangers = show.dangers;
     v.letters = show.letters;
     v.turn = up;
-    v.bg = trml::theme().bottom;
+    v.bg = style.c.bottom;
     v.bg_alpha = 0.62f;
     trmap::paint(*now.level, v, north_up.data());
-    trmap::minimap(north_up.data(), d, up, at.yaw * kTurn, size, f.pixels, trml::theme().hi);
+    trmap::minimap(north_up.data(), d, up, at.yaw * kTurn, size, f.pixels, style.rim);
     if (show.any()) {
         trmap::MarkView mv;
         mv.show = show;
@@ -308,8 +340,7 @@ bool mini_draw(const TrmlFrame& f) {
     }
     double nx, ny;
     trmap::minimap_north(up, size, &nx, &ny);
-    draw_text({f.pixels, size, size}, "N", FACE_TEXT, std::max(10, size * 8 / 100), static_cast<int>(size * 0.5 + nx),
-              static_cast<int>(size * 0.5 + ny), ALIGN_CENTRE, trml::theme().ink);
+    style.write("N", FACE_TEXT, std::max(10, size * 8 / 100), static_cast<int>(size * 0.5 + nx), static_cast<int>(size * 0.5 + ny), ALIGN_CENTRE, style.sign, true);
     return true;
 }
 

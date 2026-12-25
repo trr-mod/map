@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.11.
+Versione 1.12.
 
 ## Giochi
 
@@ -18,8 +18,7 @@ La stessa DLL funziona con tutti e tre i giochi.
 
 Scarica lo zip dell'ultima versione dalle [Release](../../releases/latest) ed estrailo in una cartella qualsiasi, non in quella del gioco.
 
-Serve prima **TR Mod Loader 0.9.0 o successivo** (repository `tr-mod-loader`; per i primi due giochi basta la 0.7.0).
-Poi, a gioco chiuso:
+Serve prima **TR Mod Loader 0.15.0 o successivo** (repository `tr-mod-loader`). Poi, a gioco chiuso:
 
 1. copia il contenuto di `dist\1` nella cartella `1` del gioco per Tomb Raider I, quello di `dist\2` nella `2` per il II
    e quello di `dist\3` nella `3` per il III: `map.dll` finisce in `mods`;
@@ -59,7 +58,8 @@ la mappa, si torna al suo. La minimappa resta sempre al piano di Lara.
 Un ponte si vede quando Lara è alla sua altezza o più in alto; da sotto si vede ciò che c'è sotto. Il ponte levatoio del II compare quando
 è abbassato.
 
-Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azzurro e arancione nel III. Mentre la mappa è
+Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azzurro e arancione nel III. Con la grafica classica le scritte
+sono nelle lettere originali del gioco, su riquadri come i suoi, e cambiano insieme alla grafica; ci pensa il loader. Mentre la mappa è
 aperta il livello resta fermo. La minimappa sta in un angolo durante il gioco e sparisce con i menu e in modalità foto.
 Serrature, incastri, leve, porte e oggetti compaiono dopo che Lara li ha visti: non attraverso porte e botole chiuse, muri e pavimenti. Ciò che si può usare è evidenziato, anche con una freccia sul bordo della minimappa se è lontano.
 
