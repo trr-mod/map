@@ -22,6 +22,9 @@ constexpr int kFreshTicks = 30;          // a level seen first with less on its 
 constexpr int kSaveTicks = 300;
 constexpr int kRefreshTicks = 60;
 constexpr int kMarksTicks = 10;
+constexpr int kLookTicks = 5;            // how often she looks round for whoever is there
+constexpr int kStaysTicks = 30;          // who is out of sight is there for a second more: behind a pillar, round a corner
+constexpr int kLookReach = 20 * trmap::kSector;
 
 std::wstring g_folder;
 std::atomic<bool> g_save_asked{false}, g_pins_set{false};
@@ -40,7 +43,10 @@ int (*g_save_game)(int slot) = nullptr;  // the game's
 Pose g_at;                               // where she was when she last looked round
 int g_at_room = -1;
 bool g_look = true, g_dirty = false;
-int g_save_ticks = 0, g_refresh_ticks = 0, g_marks_ticks = 0;
+int g_save_ticks = 0, g_refresh_ticks = 0, g_marks_ticks = 0, g_look_ticks = 0;
+struct Watched { int item, ticks; };     // somebody she has seen, and for how long that is still so
+std::vector<Watched> g_watched;
+std::vector<trmap::Being> g_beings;      // as it was published
 ULONGLONG g_since = 0;                   // in this level since: no pings in its first moments
 
 template <class T> T rd(const uint8_t* p, size_t off) { return *reinterpret_cast<const T*>(p + off); }
@@ -165,6 +171,64 @@ bool update_marks(trmap::Level& l) {
     return changed;
 }
 
+// Whom she has in sight, or the camera has.
+void look_round(const uint8_t* lara) {
+    const auto* rooms = game<const uint8_t*>(tomb::now->rooms);
+    const auto* items = game<const uint8_t*>(tomb::now->items);
+    if (!rooms || !items || g_level.rooms.empty()) return g_watched.clear();
+    const int count = game<int16_t>(tomb::now->room_count), number = game<int32_t>(tomb::now->level_number);
+    const bool angry = tomb::now->angry && game<int32_t>(tomb::now->angry), plus = tomb::now->plus && game<uint8_t>(tomb::now->plus);
+    const auto sort = [&](const uint8_t* it) {
+        const int object = rd<int16_t>(it, tomb::ITEM_OBJECT);
+        if (it == lara || object < 0 || object >= tomb::now->object_count) return trmap::kNoBeing;
+        return trmap::being_sort(it, trml::game_base() + tomb::now->objects + static_cast<size_t>(object) * tomb::OBJECT_STRIDE, number, angry, plus);
+    };
+    const auto at = [](const uint8_t* it) { return Point{rd<int32_t>(it, tomb::ITEM_POS_X), rd<int32_t>(it, tomb::ITEM_POS_Y), rd<int32_t>(it, tomb::ITEM_POS_Z), rd<int16_t>(it, tomb::ITEM_ROOM)}; };
+    for (Watched& w : g_watched) --w.ticks;
+    if (++g_look_ticks >= kLookTicks) {
+        g_look_ticks = 0;
+        Point eyes[2] = {at(lara), {game<int32_t>(tomb::now->camera_pos), game<int32_t>(tomb::now->camera_pos + 4), game<int32_t>(tomb::now->camera_pos + 8), game<int16_t>(tomb::now->camera_pos + 12)}};
+        const Point her = eyes[0];
+        eyes[0].y -= 700;
+        const auto seen = [&](const Point& p) {
+            for (const Point& eye : eyes)
+                for (const int up : {384, 64})   // (its body, and what is near the floor or hangs under a ceiling)
+                    if (eye.room >= 0 && eye.room < count && in_sight(eye, {p.x, p.y - up, p.z, p.room}) && !trmap::floor_between(g_level, eye.x, eye.y, eye.z, p.x, p.y - up, p.z)) return true;
+            return false;
+        };
+        int left = 0x8000;                       // (more than there can be: a list that goes round has an end too)
+        for (int r = 0; r < count; ++r)
+            for (int i = rd<int16_t>(rooms + static_cast<size_t>(r) * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST); i >= 0 && left-- > 0;) {
+                const uint8_t* it = items + static_cast<size_t>(i) * tomb::ITEM_STRIDE;
+                const Point p = at(it);
+                if (sort(it) && std::hypot(double(p.x) - her.x, double(p.y) - her.y, double(p.z) - her.z) <= kLookReach && seen(p)) {
+                    const auto w = std::find_if(g_watched.begin(), g_watched.end(), [&](const Watched& o) { return o.item == i; });
+                    if (w == g_watched.end()) g_watched.push_back({i, kStaysTicks});
+                    else w->ticks = kStaysTicks;
+                }
+                i = rd<int16_t>(it, tomb::ITEM_NEXT_ITEM);
+            }
+    }
+    std::erase_if(g_watched, [&](const Watched& w) { return w.ticks <= 0 || !sort(items + static_cast<size_t>(w.item) * tomb::ITEM_STRIDE); });
+}
+
+// They are where they are now, for the views.
+void show_beings() {
+    std::vector<trmap::Being> beings;
+    const auto* items = game<const uint8_t*>(tomb::now->items);
+    const int number = game<int32_t>(tomb::now->level_number);
+    const bool angry = tomb::now->angry && game<int32_t>(tomb::now->angry), plus = tomb::now->plus && game<uint8_t>(tomb::now->plus);
+    for (const Watched& w : g_watched) {
+        const uint8_t* it = items + static_cast<size_t>(w.item) * tomb::ITEM_STRIDE;
+        const uint8_t* object = trml::game_base() + tomb::now->objects + static_cast<size_t>(rd<int16_t>(it, tomb::ITEM_OBJECT)) * tomb::OBJECT_STRIDE;
+        beings.push_back({rd<int32_t>(it, tomb::ITEM_POS_X), rd<int32_t>(it, tomb::ITEM_POS_Y), rd<int32_t>(it, tomb::ITEM_POS_Z), static_cast<uint16_t>(rd<int16_t>(it, tomb::ITEM_ROT_Y)),
+                          trmap::being_sort(it, object, number, angry, plus) == trmap::kAlly});
+    }
+    if (beings == g_beings) return;
+    g_beings = beings;
+    set_beings(std::move(beings));
+}
+
 // The secrets, what kills, the currents, what can be climbed.
 void read_floors(trmap::Level& l, const uint8_t* rooms, int count, const uint16_t* floor_data, int flip) {
     trmap::Currents c;
@@ -243,6 +307,17 @@ int (*carried)(int) = [](int object) {
     return reinterpret_cast<int (*)(int)>(trml::game_base() + tomb::now->inv_request)(object);
 };
 
+bool (*in_sight)(Point, Point) = [](Point from, Point to) {
+    return reinterpret_cast<int (*)(Point*, Point*)>(trml::game_base() + tomb::now->sight)(&from, &to) != 0;
+};
+
+void set_beings(std::vector<trmap::Being> beings) {
+    auto next = std::make_shared<const std::vector<trmap::Being>>(std::move(beings));
+    AcquireSRWLockExclusive(&g_lock);
+    g_now.beings.swap(next);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 void init(const std::wstring& folder) { g_folder = folder; }
 void save_soon() { g_save_asked = true; }
 void set_pins(std::vector<trmap::Pin> pins) {
@@ -309,12 +384,14 @@ void tick(int radius) {
         g_since = GetTickCount64();
         g_look = changed = true;
         g_refresh_ticks = g_marks_ticks = 0;
+        g_watched.clear();
     } else if (timer < g_timer && timer < kFreshTicks) {
         trmap::clear_seen(g_level);
         publish(std::vector<trmap::Pin>());
         trml::log("level %d: started again, its map is empty", number);
         save();
         g_look = changed = true;
+        g_watched.clear();
     } else if (flip != g_flip || ++g_refresh_ticks >= kRefreshTicks) {
         // Doors open and shut (a shut one's sectors are walls), blocks get pushed, a flip map changes whole rooms.
         g_refresh_ticks = 0;
@@ -367,6 +444,8 @@ void tick(int radius) {
             if (trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u)) g_dirty = changed = true;
         }
     }
+    look_round(lara);
+    show_beings();
     publish(p, changed);
     const bool asked = g_save_asked.exchange(false);
     if (g_dirty && (asked || ++g_save_ticks >= kSaveTicks)) save();

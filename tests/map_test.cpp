@@ -421,6 +421,8 @@ static const char* said(const char* english) {
 static std::string g_shown_by_mod;
 static int g_keys = 0;
 static int g_timer = 0;
+static bool (*g_sight)(level::Point, level::Point) = nullptr;   // the game's, for whoever is there
+static int g_looks = 0;                                 // how often it was asked
 static bool g_hooks = false;                            // may the mod have the game's function?
 static int (*g_save_hook)(int) = nullptr;               // what it put there
 static int game_saves(int slot);
@@ -530,6 +532,7 @@ static void start_mod() {
     GetFullPathNameW(L"files", MAX_PATH, dir, nullptr);
     level::init(dir);                                   // (this run's own folder)
     level::carried = [](int object) { return object == tomb::now->key1 ? g_keys : 0; };
+    level::in_sight = [](level::Point from, level::Point to) { return ++g_looks, g_sight && g_sight(from, to); };
 }
 static trmap::Level view() {
     const auto l = level::now().level;
@@ -1673,6 +1676,228 @@ static void pins_tests() {
     check(far_off > 20 && far_off < whole * 2 / 3 && drawn({0, 0, 3500, trmap::kPinCareful}) > 20, "one to come back to: a pointer; also when only its head is outside");
 }
 
+// Enemies and allies. Items: 0 and 1 in room 0, 2 in room 1, 3 in room 2 under a hole of room 1, 4 the trapdoor over it.
+static void beings_tests() {
+    const bool first = tomb::now == &tomb::TR1, second = tomb::now == &tomb::TR2, third = tomb::now == &tomb::TR3;
+    check(g_rows.at("beings").value == 1 && !tomb::now->friends[0].count == first, "they are on from the start; the first game has no allies");
+    constexpr int kFoe = 20;                            // (an animal in all three)
+    const auto object = [](int o) { return g_base + tomb::now->objects + static_cast<size_t>(o) * tomb::OBJECT_STRIDE; };
+    std::vector<int> alive = {kFoe};
+    for (const tomb::Friend& f : tomb::now->friends)
+        for (int i = 0; i < f.count; ++i) alive.push_back(f.first + i);
+    for (const int o : alive) put<uint16_t>(object(o), tomb::OBJECT_FLAGS, 3);
+    put<uint16_t>(object(kFoe + 1), tomb::OBJECT_FLAGS, 1);
+    put<uint16_t>(object(0), tomb::OBJECT_FLAGS, 3);    // (she is alive too)
+
+    build_level();
+    set_sector(1, 2, 3, 0, -16, 2, 255);
+    set_sector(2, 2, 3, 4, 0, 255, 1);
+    static std::vector<uint8_t> items;
+    items.assign(8 * tomb::ITEM_STRIDE, 0);
+    const auto item = [&](int i) { return items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE; };
+    const auto lay = [&](int i, int what, int room, int xi, int zi, int next) {
+        put<int16_t>(item(i), tomb::ITEM_OBJECT, static_cast<int16_t>(what));
+        put<int16_t>(item(i), tomb::ITEM_ROOM, static_cast<int16_t>(room));
+        put<int32_t>(item(i), tomb::ITEM_POS_X, wx(room, xi));
+        put<int32_t>(item(i), tomb::ITEM_POS_Y, room == 2 ? 1024 : 0);
+        put<int32_t>(item(i), tomb::ITEM_POS_Z, wz(zi));
+        put<int16_t>(item(i), tomb::ITEM_HITPOINTS, 20);
+        put<uint16_t>(item(i), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_ACTIVE);
+        put<int16_t>(item(i), tomb::ITEM_NEXT_ITEM, static_cast<int16_t>(next));
+    };
+    lay(0, kFoe, 0, 3, 1, 1);
+    lay(1, kFoe + 1, 0, 3, 3, -1);
+    lay(2, kFoe, 1, 3, 3, 4);
+    lay(3, kFoe, 2, 2, 3, -1);
+    lay(4, first_of(trmap::kMarkHatch), 1, 2, 3, -1);
+    for (const auto& [room, head] : {std::pair(0, 0), std::pair(1, 2), std::pair(2, 3), std::pair(3, -1)})
+        put<int16_t>(g_rooms + room * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(head));
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->level_number, 5);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    if (second) put<int32_t>(g_base, tomb::now->angry, 0);
+    if (third) put<uint8_t>(g_base, tomb::now->plus, 0);
+    put<int32_t>(g_base, tomb::now->camera_pos, wx(0, 1));
+    put<int32_t>(g_base, tomb::now->camera_pos + 4, -900);
+    put<int32_t>(g_base, tomb::now->camera_pos + 8, wz(1));
+    put<int16_t>(g_base, tomb::now->camera_pos + 12, 0);
+    static int from_room, open_to;                      // the game sees from this room, or from any (-1); to these rooms (bits)
+    from_room = -1;
+    open_to = 1;
+    g_sight = [](level::Point from, level::Point to) { return (from_room < 0 || from.room == from_room) && (open_to >> to.room & 1); };
+    const auto now = [] { return *level::now().beings; };
+    using Beings = std::vector<trmap::Being>;
+    g_timer = 0;
+    stand(0, wx(0, 1), 0, wz(1));
+    put<int16_t>(g_lara, tomb::ITEM_OBJECT, 0);
+    ticks(6);
+    const trmap::Being foe = {wx(0, 3), 0, wz(1), 0, false};
+    check(now() == Beings{foe}, "the one she sees: an enemy; not a thing, nor one behind a wall");
+
+    // It moves: at once, without the level being copied.
+    const unsigned version = level::now().version;
+    const auto level_before = level::now().level;
+    put<int32_t>(item(0), tomb::ITEM_POS_X, wx(0, 3) + 100);
+    put<int16_t>(item(0), tomb::ITEM_ROT_Y, -0x4000);
+    ticks(1);
+    check(now().size() == 1 && now()[0].x == wx(0, 3) + 100 && now()[0].yaw == 0xC000, "it moves and turns: at each tick");
+    check(level::now().level == level_before && level::now().version == version, "the level's map is still the same");
+    put<int32_t>(item(0), tomb::ITEM_POS_X, wx(0, 3));
+    put<int16_t>(item(0), tomb::ITEM_ROT_Y, 0);
+    ticks(5);
+
+    // Out of sight for a moment, and for longer.
+    open_to = 0;
+    ticks(20);
+    check(now().size() == 1, "out of sight: still there for a moment");
+    ticks(15);
+    check(now().empty(), "then no more");
+    open_to = 1;
+    ticks(5);
+    check(now() == Beings{foe}, "in sight again");
+    g_looks = 0;
+    ticks(50);
+    check(g_looks > 0 && g_looks <= 90, "the game is asked now and then only");   // (ten times: once for the one she sees, four times for each of the others)
+
+    // Who does not count.
+    const auto without = [&](const char* what) {
+        ticks(6);
+        check(now().empty(), what);
+    };
+    put<int16_t>(item(0), tomb::ITEM_HITPOINTS, 0);
+    ticks(1);
+    check(now().empty(), "dead: gone at once");
+    put<int16_t>(item(0), tomb::ITEM_HITPOINTS, 20);
+    for (const int status : {0, 4, 6}) {
+        put<uint16_t>(item(0), tomb::ITEM_FLAGS, static_cast<uint16_t>(status));
+        without("not set off yet, done with, or invisible: not there");
+    }
+    put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_ACTIVE);
+    put<int32_t>(item(0), tomb::ITEM_POS_X, wx(0, 1) + 21 * 1024);
+    without("too far away");
+    put<int32_t>(item(0), tomb::ITEM_POS_X, wx(0, 3));
+
+    // From the camera, when she cannot see it herself.
+    put<int16_t>(g_base, tomb::now->camera_pos + 12, 3);
+    from_room = 3;
+    ticks(6);
+    check(now() == Beings{foe}, "the camera sees it, she does not");
+    put<int16_t>(g_base, tomb::now->camera_pos + 12, -1);
+    from_room = -1;
+    ticks(6);
+    check(now() == Beings{foe}, "(a camera that is nowhere is not asked)");
+    put<int16_t>(g_base, tomb::now->camera_pos + 12, 1);
+
+    // Under a shut trapdoor: the game's own sight goes through it.
+    open_to = 4;
+    stand(1, wx(1, 2), 0, wz(3));
+    put<int32_t>(g_base, tomb::now->camera_pos, wx(1, 2) - 300);
+    put<int32_t>(g_base, tomb::now->camera_pos + 8, wz(3) - 300);
+    ticks(40);
+    check(now().empty(), "under a shut trapdoor: not there");
+    put<int16_t>(item(4), tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
+    ticks(16);
+    check(now().size() == 1 && now()[0].y == 1024, "it opens: there it is");
+    put<int16_t>(item(4), tomb::ITEM_STATE, 0);
+
+    // On her side.
+    open_to = 1;
+    stand(0, wx(0, 1), 0, wz(1));
+    put<int32_t>(g_base, tomb::now->camera_pos, wx(0, 1));
+    put<int32_t>(g_base, tomb::now->camera_pos + 8, wz(1));
+    put<int16_t>(g_base, tomb::now->camera_pos + 12, 0);
+    static uint8_t creature[0x100];
+    memset(creature, 0, sizeof creature);
+    put<const uint8_t*>(item(0), tomb::ITEM_CREATURE, creature);
+    const auto is = [&](int what) {                     // 0 not there, 1 an enemy, 2 an ally
+        put<int16_t>(item(0), tomb::ITEM_OBJECT, static_cast<int16_t>(what));
+        ticks(40);
+        return now().empty() ? 0 : now()[0].ally ? 2 : 1;
+    };
+    check(is(kFoe) == 1, "an enemy");
+    if (second) {
+        check(is(53) == 2 && is(54) == 2, "the monks: allies");
+        put<int32_t>(g_base, tomb::now->angry, 1);
+        check(is(53) == 1 && is(54) == 1, "she has hurt one: all of them are enemies");
+        put<int32_t>(g_base, tomb::now->angry, 0);
+        put<int16_t>(item(0), tomb::ITEM_HITPOINTS, -16384);
+        check(is(260) == 2, "Winston, who has no hit points");
+        check(is(53) == 0, "a monk without any is dead");
+    }
+    if (third) {
+        check(is(37) == 2 && is(62) == 2 && is(50) == 2, "soldiers, prisoners and the guards with a flamethrower: allies");
+        put<uint8_t>(creature, tomb::CREATURE_FLAGS, tomb::CREATURE_HURT);
+        check(is(37) == 1 && is(62) == 1 && is(50) == 1, "she has hurt it: an enemy");
+        creature[tomb::CREATURE_FLAGS] = 0;
+        put<uint8_t>(g_base, tomb::now->plus, 1);
+        check(is(50) == 1 && is(37) == 2, "New Game+: the guards are enemies");
+        put<int32_t>(g_base, tomb::now->level_number, 20);
+        check(is(50) == 2, "but not in the last levels");
+        put<uint8_t>(g_base, tomb::now->plus, 0);
+        put<int32_t>(g_base, tomb::now->level_number, 19);
+        check(is(50) == 1, "in the cavern they are too");
+        put<const uint8_t*>(item(0), tomb::ITEM_CREATURE, nullptr);
+        put<int32_t>(g_base, tomb::now->level_number, 5);
+        check(is(50) == 2, "one that has done nothing yet: an ally");
+        put<int16_t>(item(0), tomb::ITEM_HITPOINTS, -16384);
+        check(is(360) == 2 && is(361) == 2, "Winston, who has no hit points");
+        put<int16_t>(item(0), tomb::ITEM_HITPOINTS, 20);
+        check(is(30) == 0, "a target to shoot at is nobody");
+    }
+    put<int16_t>(item(0), tomb::ITEM_HITPOINTS, 20);
+    check(is(kFoe) == 1, "an enemy again");
+
+    // The views.
+    Shown big("map"), small("minimap");
+    const auto red = [](const Shown& s) {
+        int n = 0;
+        for (const uint32_t c : s.pix) n += (c >> 16 & 0xFF) > 200 && (c >> 8 & 0xFF) < 90 && (c & 0xFF) < 90;
+        return n;
+    };
+    big.v.shown(big.v.user, 1);
+    big.draw(1280, 720, 1000);
+    small.draw(158, 158, 1000);
+    const int on_big = red(big), on_small = red(small);
+    check(on_big > 20 && on_small > 10, "on the map and on the minimap");
+    const auto before = small.pix;
+    put<int32_t>(item(0), tomb::ITEM_POS_Z, wz(2));
+    ticks(1);
+    check(small.draw(158, 158, 1100) && small.pix != before, "the minimap goes with it");
+    check(!small.draw(158, 158, 1200), "and rests when it does");
+    g_rows.at("beings").value = 0;
+    check(small.draw(158, 158, 1300) && !red(small) && big.draw(1280, 720, 1016) && red(big) < on_big / 2, "switched off: neither");
+    g_rows.at("beings").value = 1;
+    big.v.shown(big.v.user, 0);
+
+    // Another level: nobody of the last one.
+    g_sight = nullptr;
+    put<int32_t>(g_base, tomb::now->level_number, 6);
+    g_timer = 0;
+    ticks(1);
+    check(now().empty(), "another level: nobody");
+    for (const int o : alive) put<uint16_t>(object(o), tomb::OBJECT_FLAGS, 0);
+    put<uint16_t>(object(0), tomb::OBJECT_FLAGS, 0);
+
+    // Round the minimap: an enemy is a pointer on its rim, an ally is not there.
+    trmap::MarkView v;
+    v.ox = v.oy = 50;
+    v.clip = 44.5;
+    v.ppu = 0.01;
+    v.icon = 6;
+    const auto drawn = [&](trmap::Being b) {
+        std::vector<uint32_t> pix(100 * 100, 0);
+        trmap::paint_beings({b}, v, pix.data(), 100, 100);
+        int n = 0, out = 0;
+        for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 100; ++x)
+                if (pix[static_cast<size_t>(y) * 100 + x] >> 24 > 40) ++n, out += std::hypot(x + 0.5 - 50, y + 0.5 - 50) > 50;
+        check(!out, "nothing outside the minimap");
+        return n;
+    };
+    check(drawn({0, 0, 0, 0, false}) > 30 && drawn({0, 0, 0, 0, true}) > 30, "inside, both");
+    check(drawn({9000, 0, 0, 0, false}) > 20 && drawn({9000, 0, 0, 0, true}) == 0, "outside, only enemies");
+}
+
 // Behind what is shut. Rooms 0 and 1 with a door between; two holes in room 1's floor, room 2 four clicks below. Items: 0 a trapdoor
 // over both holes, 1 and 2 medipacks under them, 3 one under the floor beside them, 4 a lever just behind the door, 5 the door, 6 a
 // medipack in room 1, 7 nothing yet.
@@ -2109,6 +2334,24 @@ static void real_level(const char* file, int number) {
         level::set_pins({});
     }
 
+    // Somebody of both sorts round her, two of them beyond the minimap.
+    if (number == 1) {
+        static std::vector<trmap::Being> beings;
+        for (int i = 0; i < 6; ++i) beings.push_back({p.x + (i * 2 - 5) * 700, p.y, p.z + (i % 2 ? 1900 : -1500), i * 9000, i % 3 == 1});
+        beings.push_back({p.x - 14 * 1024, p.y, p.z + 3000, 0, false});
+        beings.push_back({p.x + 14 * 1024, p.y, p.z, 0, false});
+        level::set_beings(beings);
+        Shown chart("map");
+        chart.v.shown(chart.v.user, 1);
+        chart.in.wheel = 4;
+        CHECK(chart.draw(1280, 720, 7200));
+        write_png("beings.png", chart.pix, chart.w, chart.h);
+        CHECK(small.draw(238, 238, 7300));
+        write_png("beings_minimap.png", small.pix, 238, 238);
+        printf("the minimap with them: %.1f ms\n", small.ms);
+        level::set_beings({});
+    }
+
     // Each storey, from where she starts.
     {
         Shown floor("map");
@@ -2353,6 +2596,53 @@ static int blocks_beside(LevelFile& p, trmap::Level all, const char* name) {
 
 // The game's own GetFloor and GetHeight, from a copy of its DLL that is not started, beside what the mod makes of the same
 // places: the shapes of rooms, sectors and floor data are the ones in src/games.h.
+// The game's own line of sight, as the mod asks for it: along the rows of a room, free from end to end or with a wall between.
+static void sights_beside(const LevelFile& p, const trmap::Level& L, const char* name) {
+    const auto game_sight = [](level::Point from, level::Point to) { return reinterpret_cast<int (*)(level::Point*, level::Point*)>(g_base + tomb::now->sight)(&from, &to) != 0; };
+    const auto odd = [&](int r, int k) {                // is it a doorway, where the heights are those of the next room, or is its ceiling aslant?
+        const trmap::Room& R = L.rooms[r];
+        if (R.pit[k] != trmap::kNoRoom) {               // (or does the one of the room below stand up into this one, as a hedge does in III's garden?)
+            const trmap::Room& Q = L.rooms[R.pit[k]];
+            const int xi = (R.x - Q.x) / 1024 + k / R.nz, zi = (R.z - Q.z) / 1024 + k % R.nz;
+            if (Q.floor[zi + xi * Q.nz] < R.floor[k]) return true;
+        }
+        uint16_t at;
+        memcpy(&at, p.sectors[r].data() + static_cast<size_t>(k) * tomb::SECTOR_STRIDE, 2);
+        for (bool more = at != 0; more; at += 2) {
+            const uint16_t w = p.floor_data[at];
+            const int sort = w & 0x1F;
+            if (sort == 1 || sort == 3 || (sort >= 9 && sort <= 0x12 && sort != 0x0B && sort != 0x0C && sort != 0x0D && sort != 0x0E)) return true;
+            if (sort > 0x12 || (sort > 3 && sort < 7)) return false;   // (what comes after the shapes)
+            more = !(w & 0x8000);
+        }
+        return false;
+    };
+    int free = 0, walled = 0, wrong = 0;
+    for (int r = 0; r < p.room_count; ++r) {
+        const trmap::Room& R = L.rooms[r];
+        for (int xi = 1; xi + 1 < R.nx && !R.twin; ++xi)
+            for (int from = 1; from + 1 < R.nz; ++from)
+                for (int to = from + 1; to + 1 < R.nz; ++to) {
+                    const int a = from + xi * R.nz, b = to + xi * R.nz;
+                    if (R.floor[a] == trmap::kWall || R.floor[b] == trmap::kWall) continue;
+                    const int y = R.floor[a] * 256 - 600;
+                    bool open = true, wall = false;
+                    for (int k = a; k <= b; ++k) {
+                        wall |= R.floor[k] == trmap::kWall && R.door[k] < 0;
+                        open &= R.floor[k] != trmap::kWall && R.floor[k] * 256 - 500 >= y && R.ceil[k] * 256 + 300 <= y && !odd(r, k);
+                    }
+                    const bool ends = R.ceil[a] * 256 + 300 <= y && R.floor[b] * 256 - 500 >= y && R.ceil[b] * 256 + 300 <= y;
+                    if (!ends || (!open && !wall)) continue;
+                    const int x = R.x + xi * 1024 + 512;
+                    const level::Point eye = {x, y, R.z + from * 1024 + 512, static_cast<int16_t>(r)}, it = {x, y, R.z + to * 1024 + 512, static_cast<int16_t>(r)};
+                    ++(open ? free : walled);
+                    wrong += game_sight(eye, it) != open;
+                }
+    }
+    printf("%s: %d lines of sight free, %d with a wall between; the game thinks otherwise of %d\n", name, free, walled, wrong);
+    CHECK(free + walled > 20 && !wrong);
+}
+
 static void floors(const char* dll, int count, char** files) {
     char path[MAX_PATH];
     GetFullPathNameA(dll, MAX_PATH, path, nullptr);
@@ -2448,6 +2738,7 @@ static void floors(const char* dll, int count, char** files) {
         }
         printf("%s: %d places, %d in another room, %d elsewhere, %d of another height\n", strrchr(files[i], '\\') + 1, asked, moved, elsewhere, other_height);
         CHECK(asked > 1000 && moved > 100 && !elsewhere && !other_height);
+        sights_beside(p, L, strrchr(files[i], '\\') + 1);
         climbs_beside(p, all, strrchr(files[i], '\\') + 1, &all_walls, &all_bars);
         all_blocks += blocks_beside(p, all, strrchr(files[i], '\\') + 1);
     }
@@ -2521,6 +2812,7 @@ int main(int argc, char** argv) {
     blocks_tests();
     off_tests();
     pins_tests();
+    beings_tests();
     shut_tests();
     return finish();
 }

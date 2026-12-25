@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.14.
+Versione 1.15.
 
 ## Giochi
 
@@ -59,6 +59,13 @@ la mappa, si torna al suo. La minimappa resta sempre al piano di Lara.
 
 Le pareti che Lara può scalare (nel II e nel III) hanno una fila di pioli verdi sul loro lato, vista dal pavimento o da un piano più in
 alto. Dove nel III può appendersi al soffitto, la casella è attraversata da sbarre verdi. Si spengono con "Pareti da scalare".
+
+I nemici sono gocce rosse e gli alleati gocce verdi con un punto chiaro, con la punta dove sono rivolti. Ci sono solo quelli che Lara o la
+telecamera hanno in vista, fino a 20 caselle di distanza: non chi è dietro un muro, una porta o una botola chiusa, e nemmeno chi non si è
+ancora svegliato, come le statue che prendono vita. Quando escono dalla vista restano ancora un secondo. Se un nemico in vista è oltre il
+bordo della minimappa, lì c'è una freccia rossa. Sono alleati i monaci del II, finché Lara non ne ferisce uno; nel III i soldati del Luogo
+dello Schianto, i prigionieri e le guardie con il lanciafiamme, ognuno finché lei non lo ferisce (le guardie sono nemiche nella Caverna del
+Meteorite e in Nuova partita+); e Winston. Nel I non ce ne sono. Si spengono con "Nemici e alleati" (nel I "Nemici").
 
 I segnalini li metti tu, al centro della mappa: quando la apri è il punto in cui sta Lara, e se la sposti lo indica un piccolo mirino.
 Premendo di nuovo sullo stesso segnalino cambia il simbolo: **?** per un posto in cui tornare, **!** per uno in cui stare attenti, **✓** per

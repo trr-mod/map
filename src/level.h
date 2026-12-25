@@ -17,6 +17,7 @@ struct Pose {
 struct Now {
     std::shared_ptr<const trmap::Level> level;   // null: nothing to show
     std::shared_ptr<const std::vector<trmap::Pin>> pins = std::make_shared<const std::vector<trmap::Pin>>();   // the player's own
+    std::shared_ptr<const std::vector<trmap::Being>> beings = std::make_shared<const std::vector<trmap::Being>>();   // whom she has in sight
     Pose pose;
     unsigned version = 0;      // another one whenever the level or the pins have changed
 };
@@ -31,5 +32,11 @@ void set_pins(std::vector<trmap::Pin> pins);   // the player has changed them: t
 Now now();                               // any thread
 
 extern int (*carried)(int object);       // how many of it she has; the tests put their own
+struct Point {                           // as the game's functions take it
+    int32_t x = 0, y = 0, z = 0;
+    int16_t room = 0;
+};
+extern bool (*in_sight)(Point from, Point to);   // is nothing of the level between them; the same
+void set_beings(std::vector<trmap::Being> beings);   // (for the tests)
 
 }  // namespace level

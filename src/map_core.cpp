@@ -342,6 +342,23 @@ int mark_kind(int o, int* sub) {
     return 0;
 }
 
+BeingSort being_sort(const uint8_t* it, const uint8_t* object, int level, bool angry, bool plus) {
+    if (!(rd<uint16_t>(object, tomb::OBJECT_FLAGS) & 2) || (rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) != tomb::ITEM_STATUS_ACTIVE) return kNoBeing;
+    const int is = rd<int16_t>(it, tomb::ITEM_OBJECT);
+    const bool lives = rd<int16_t>(it, tomb::ITEM_HITPOINTS) > 0;
+    for (const tomb::Friend& f : tomb::now->friends) {
+        if (is < f.first || is >= f.first + f.count) continue;
+        if (f.sort == tomb::kNobody) return kNoBeing;
+        if (f.sort == tomb::kFriend) return kAlly;       // (who cannot be killed has no hit points)
+        if (!lives) return kNoBeing;
+        if (f.sort == tomb::kFriendOfAll) return angry ? kEnemy : kAlly;
+        if (f.sort == tomb::kFriendGuard && (level == tomb::GUARDS_FIGHT_IN || (plus && level < tomb::NO_PLUS_FROM))) return kEnemy;
+        const auto* creature = rd<const uint8_t*>(it, tomb::ITEM_CREATURE);
+        return creature && creature[tomb::CREATURE_FLAGS] & tomb::CREATURE_HURT ? kEnemy : kAlly;
+    }
+    return lives ? kEnemy : kNoBeing;
+}
+
 bool loose(const Mark& m) { return m.kind == kMarkItem || m.kind == kMarkVehicle || m.kind == kMarkBlock; }
 
 bool mark_shown(const Mark& m) {
@@ -880,6 +897,16 @@ static bool covered(const Level& L, int x, int z, int top, int bottom) {
     for (const Level::Slab& s : L.slabs)
         if (s.x >> 10 == bx && s.z >> 10 == bz && between(s.y)) return true;
     return false;
+}
+
+bool floor_between(const Level& L, int x0, int y0, int z0, int x1, int y1, int z1) {
+    const auto on_it = [&](int y) {
+        if ((y < y0) == (y < y1)) return false;
+        const double t = static_cast<double>(y - y0) / (y1 - y0);
+        return covered(L, x0 + static_cast<int>(t * (x1 - x0)), z0 + static_cast<int>(t * (z1 - z0)), y, y + kClick);
+    };
+    return std::any_of(L.marks.begin(), L.marks.end(), [&](const Mark& m) { return m.kind == kMarkHatch && !m.done && !m.hidden && on_it(m.y); }) ||
+           std::any_of(L.slabs.begin(), L.slabs.end(), [&](const Level::Slab& s) { return on_it(s.y); });
 }
 
 // From a sector to that of the room above or below it there. False: there is none (or it has no water, if it must).
@@ -1594,19 +1621,35 @@ void block(uint32_t* pix, int w, int h, double cx, double cy, double half, doubl
 
 const Rgb kPinCol[kPinKinds] = {{0.36f, 0.38f, 0.95f}, {0.88f, 0.20f, 0.16f}, {0.14f, 0.56f, 0.27f}, {0.42f, 0.45f, 0.50f}};
 constexpr double kPinHigh = 2.0;          // from its tip to the middle of its head, in radii of the head
+const Rgb kEnemyCol = {0.96f, 0.20f, 0.16f}, kAllyCol = {0.22f, 0.84f, 0.36f};
+
+// How far a point is from the edge of a drop (negative inside): a circle of radius r round (cx, cy), drawn out to a point `high` pixels from there,
+// towards (ux, uy), a direction.
+double drop(double x, double y, double cx, double cy, double r, double high, double ux, double uy) {
+    const double lean = r / high, side = std::sqrt(1 - lean * lean);
+    const double px = std::abs((x - cx) * uy - (y - cy) * ux), py = (x - cx) * ux + (y - cy) * uy, k = -lean * px + side * py;
+    return k < 0 ? std::hypot(px, py) - r : k > side * high ? std::hypot(px, py - high) : side * px + lean * py - r;
+}
+
+// Somebody, `s` as a marker's: turn: where it faces on the picture, radians from up, clockwise.
+void being(uint32_t* pix, int w, int h, double cx, double cy, double s, double turn, bool ally, float a) {
+    const double r = std::max(2.6, s * 0.52), high = r * 1.9, ux = std::sin(turn), uy = -std::cos(turn), reach = high + 3;
+    const auto fill = [&](double more, Rgb c, float k) {
+        shade_box(pix, w, h, cx - reach, cy - reach, cx + reach, cy + reach, c, k * a,
+                  [&](double x, double y) { return clampf(static_cast<float>(more + 0.5 - drop(x, y, cx, cy, r, high, ux, uy)), 0.f, 1.f); });
+    };
+    fill(1.5, kInk, 0.92f);
+    fill(0, ally ? kAllyCol : kEnemyCol, 1.f);
+    if (ally) disc(pix, w, h, cx, cy, r * 0.42, {0.96f, 1.f, 0.96f}, a);
+}
 
 // A pin whose tip is at (cx, cy) and whose head is `r` pixels wide each way: ?, !, a tick or an x on it.
 void pin(uint32_t* pix, int w, int h, double cx, double cy, double r, uint8_t kind, float a) {
     const double high = kPinHigh * r, top = cy - high;
-    // How far a point is from its edge (negative inside): a circle, drawn out to a point below.
-    const double lean = r / high, side = std::sqrt(1 - lean * lean);
-    const auto away = [&](double x, double y) {
-        const double px = std::abs(x - cx), py = y - top, k = -lean * px + side * py;
-        return k < 0 ? std::hypot(px, py) - r : k > side * high ? std::hypot(px, py - high) : side * px + lean * py - r;
-    };
+
     const auto fill = [&](double more, Rgb c, float k) {
         shade_box(pix, w, h, cx - r - more - 1, top - r - more - 1, cx + r + more + 1, cy + more + 1, c, k * a,
-                  [&](double x, double y) { return clampf(static_cast<float>(more + 0.5 - away(x, y)), 0.f, 1.f); });
+                  [&](double x, double y) { return clampf(static_cast<float>(more + 0.5 - drop(x, y, cx, top, r, high, 0, 1)), 0.f, 1.f); });
     };
     const Rgb white = {0.98f, 0.98f, 0.96f};
     const double rim = std::max(1.0, r * 0.15);
@@ -1708,6 +1751,7 @@ void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, cons
         return;
     }
     if (m.kind == kMarkBlock) return block(pix, w, h, cx, cy, s, 1, 0, alpha);
+    if (m.kind == kMarkEnemy || m.kind == kMarkAlly) return being(pix, w, h, cx, cy + s * 0.3, s * 1.2, 0, m.kind == kMarkAlly, alpha);
     if (m.kind == kMarkItem && m.sub == kItemSecret) return star(pix, w, h, cx, cy, s, c, alpha);
     if (m.kind == kMarkItem) {
         // Square, where what she uses in its place is round.
@@ -1904,6 +1948,25 @@ void paint_pins(const std::vector<Pin>& pins, const MarkView& v, uint32_t* pix, 
     }
     std::sort(out.begin(), out.end(), [](const Placed& a, const Placed& b) { return std::hypot(a.at.x, a.at.y) < std::hypot(b.at.x, b.at.y); });
     for (size_t i = 0; i < out.size() && i < 6; ++i) pointer(pix, w, h, v, std::atan2(out[i].at.x, -out[i].at.y), kPinCol[pins[out[i].i].kind]);
+}
+
+void paint_beings(const std::vector<Being>& beings, const MarkView& v, uint32_t* pix, int w, int h) {
+    std::vector<Spot> out;
+    for (const bool ally : {true, false})                // (enemies on top)
+        for (const Being& b : beings) {
+            if (b.ally != ally) continue;
+            const Spot at = spot(v, b.x, b.z);
+            if (v.clip > 0.0 && std::hypot(at.x, at.y) > v.clip - v.icon * 0.7) {
+                if (!ally) out.push_back(at);
+                continue;
+            }
+            const double x = v.ox + at.x, y = v.oy + at.y;
+            if (x < -4 * v.icon || y < -4 * v.icon || x > w + 4 * v.icon || y > h + 4 * v.icon) continue;
+            const float la = std::max(v.storey ? 0.16f : 0.45f, layer_alpha(std::abs(b.y - v.lara_y), v.storey));
+            being(pix, w, h, x, y, v.icon, b.yaw * (2.0 * kPi / 65536.0) - v.rot, ally, la);
+        }
+    std::sort(out.begin(), out.end(), [](const Spot& a, const Spot& b) { return std::hypot(a.x, a.y) < std::hypot(b.x, b.y); });
+    for (size_t i = 0; i < out.size() && i < 6; ++i) pointer(pix, w, h, v, std::atan2(out[i].x, -out[i].y), kEnemyCol);
 }
 
 void cross(uint32_t* pix, int w, int h, double cx, double cy, double size) {

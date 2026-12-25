@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.14", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.15", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -23,7 +23,7 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586 / 65536;
 
-trml::Value map_key, reveal, marks_on, items_on, blocks_on, climbs_on, secrets_on, vehicles_on, dangers_on, letters_on, pins_on, mini_on, corner, mini_size, mini_blocks, turns;
+trml::Value map_key, reveal, marks_on, items_on, blocks_on, climbs_on, secrets_on, vehicles_on, dangers_on, letters_on, beings_on, pins_on, mini_on, corner, mini_size, mini_blocks, turns;
 std::wstring game_text;                  // the game's folder of texts
 
 trmap::Show show_now() {
@@ -86,7 +86,7 @@ void map_shown(bool open) {
 }
 
 // The key to the markers, bottom left: a line for each sort she has found, with how many there are (not of the dangers, slopes and waters).
-void paint_legend(const Picture& p, const Look& style, const trmap::Level& level, int margin, const trmap::Show& show) {
+void paint_legend(const Picture& p, const Look& style, const trmap::Level& level, int margin, const trmap::Show& show, const std::vector<trmap::Being>& beings) {
     using namespace trmap;
     struct Line { const char* name; uint8_t kind, lock; bool have, done; };   // (lock: of an item, its sort)
     static const Line k[] = {
@@ -106,6 +106,8 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
         {"Keyhole: used", kMarkKeyhole, 0, false, true},
         {"Slot: used", kMarkPuzzle, 0, false, true},
         {"Lever: pulled", kMarkLever, 0, false, true},
+        {"Enemies", kMarkEnemy, 0, false, false},
+        {"Allies", kMarkAlly, 0, false, false},
         {"Pushable blocks", kMarkBlock, 0, false, false},
         {"Vehicle", kMarkVehicle, 0, false, false},
         {"Key to pick up", kMarkItem, kItemKey, false, false},
@@ -135,6 +137,8 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
     for (size_t i = 0; i < std::size(k); ++i)
         if (k[i].kind == kMarkFloor)
             count[i] = k[i].lock ? static_cast<int>(dangers >> k[i].lock & 1) : std::popcount(seen);
+        else if (k[i].kind == kMarkEnemy || k[i].kind == kMarkAlly)
+            count[i] = static_cast<int>(std::count_if(beings.begin(), beings.end(), [&](const Being& b) { return b.ally == (k[i].kind == kMarkAlly); }));
     for (const Mark& m : level.marks) {
         if (!mark_shown(m) || !show.of(m)) continue;
         const uint8_t kind = m.kind;
@@ -257,7 +261,7 @@ bool map_draw(const TrmlFrame& f) {
     const Look style = {f};
     static Signature sig;
     sig.begin();
-    for (const double v : {double(static_cast<bool>(pins_on)), double(style.old), double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
+    for (const double v : {double(static_cast<bool>(pins_on)), double(static_cast<bool>(beings_on)), double(style.old), double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
                            double(now.pose.yaw), as_number(show), double(pad_used), double(storey)})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
@@ -273,6 +277,9 @@ bool map_draw(const TrmlFrame& f) {
     v.bg = style.c.bottom;
     trmap::paint(*now.level, v, f.pixels);
     int chosen = -1;
+    static const std::vector<trmap::Being> nobody;
+    const std::vector<trmap::Being>& beings = beings_on ? *now.beings : nobody;     // (as they were when the game stopped)
+    trmap::paint_beings(beings, trmap::mark_view(v), f.pixels, f.w, f.h);
     if (pins_on) {
         int y;
         chosen = middle(&y);
@@ -315,7 +322,7 @@ bool map_draw(const TrmlFrame& f) {
         style.box(f.w / 2 - half, f.h - margin - high, f.w / 2 + half, f.h - margin + high);
     }
     style.write(help, FACE_TEXT, small, f.w / 2, f.h - margin, ALIGN_CENTRE, style.c.muted);
-    paint_legend(p, style, *now.level, margin, show);
+    paint_legend(p, style, *now.level, margin, show, beings);
     return true;
 }
 
@@ -343,7 +350,10 @@ bool mini_draw(const TrmlFrame& f) {
     const Look style = {f};
     static Signature sig;
     sig.begin();
-    const bool pins = pins_on && !now.pins->empty();
+    const bool pins = pins_on && !now.pins->empty(), beings = beings_on && !now.beings->empty();
+    if (beings)
+        for (const trmap::Being& b : *now.beings)
+            for (const double v : {double(b.x / 16), double(b.y / 64), double(b.z / 16), double(b.yaw / 512 * 2 + b.ally)}) sig.add(v);
     for (const double v : {double(pins), double(style.old), double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
                            double(now.version), as_number(show), ping ? double(ms) : 0.0})
         sig.add(v);
@@ -371,7 +381,7 @@ bool mini_draw(const TrmlFrame& f) {
     v.bg_alpha = 0.62f;
     trmap::paint(*now.level, v, north_up.data());
     trmap::minimap(north_up.data(), d, up, at.yaw * kTurn, size, f.pixels, style.rim);
-    if (show.any() || pins) {
+    if (show.any() || pins || beings) {
         trmap::MarkView mv;
         mv.show = show;
         mv.cx = at.x;
@@ -384,6 +394,7 @@ bool mini_draw(const TrmlFrame& f) {
         mv.icon = std::clamp(size * 0.032, 5.5, 11.0);
         mv.now_ms = ms;
         trmap::paint_marks(*now.level, mv, f.pixels, size, size);
+        if (beings) trmap::paint_beings(*now.beings, mv, f.pixels, size, size);
         if (pins) trmap::paint_pins(*now.pins, mv, f.pixels, size, size);
         // Her arrow stays on top of a marker she stands on.
         trmap::arrow(f.pixels, size, size, size * 0.5, size * 0.5, at.yaw * kTurn - up, std::clamp(size * 0.075, 9.0, 20.0), 1.f, 0.66f, 0.20f);
@@ -441,6 +452,11 @@ bool mod_init(trml::Mod& mod) {
     letters_on = mod.toggle("letters", "Letters and arrows", true,
                             {.desc = "Written on the floors: S a secret, T a trap, an arrow where a slope or a current takes her."});
 
+    if (tomb::now->friends[0].count)
+        beings_on = mod.toggle("beings", "Enemies and allies", true,
+                               {.desc = "Those she or the camera has in sight, not behind walls and shut doors: in red the enemies, in green those who are on her side."});
+    else
+        beings_on = mod.toggle("beings", "Enemies", true, {.desc = "Those she or the camera has in sight, not behind walls and shut doors, in red."});
     pins_on = mod.toggle("pins", "Your pins", true,
                          {.desc = "Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol."});
 

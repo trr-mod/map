@@ -42,6 +42,8 @@ constexpr uint32_t ITEM_OBJECT    = 0x10;         // int16
 constexpr uint32_t ITEM_STATE     = 0x12;         // int16: its animation state
 constexpr uint32_t ITEM_ROOM      = 0x1C;         // int16
 constexpr uint32_t ITEM_NEXT_ITEM = 0x1E;         // int16: the next one in the room
+constexpr uint32_t ITEM_HITPOINTS = 0x26;         // int16: under 1 = dead
+constexpr uint32_t ITEM_CREATURE  = 0x50;         // CREATURE* of one that has been set off
 constexpr uint32_t ITEM_TIMER     = 0x2A;         // int16: ticks left of what a trigger has switched on for a while; 0 = for good, -1 = over
 constexpr uint32_t ITEM_BITS      = 0x2C;         // uint16: what its triggers have done
 constexpr uint16_t ITEM_BITS_ALL  = 0x3E00;       // all five of these: switched on (some traps need more than one trigger)...
@@ -55,8 +57,11 @@ constexpr uint32_t ITEM_FLAGS     = 0x1E4;        // uint16
 constexpr uint16_t ITEM_STATUS_MASK = 0x06;       // 0 not active yet, 2 active, 4 done, 6 invisible
 constexpr uint16_t ITEM_STATUS_ACTIVE = 0x02;
 constexpr uint16_t ITEM_STATUS_DONE = 0x04;
+constexpr uint32_t CREATURE_FLAGS = 0x10;         // uint8, III
+constexpr uint8_t  CREATURE_HURT  = 0x10;         // Lara has hurt it
 // OBJECT_INFO, ANIM: an item starts in the state of its object's first animation.
 constexpr uint32_t OBJECT_STRIDE     = 0x900;
+constexpr uint32_t OBJECT_FLAGS      = 0x56;      // uint16, bit 1: it is alive
 constexpr uint32_t OBJECT_ANIM_INDEX = 0x48;      // int16
 constexpr uint32_t ANIM_STRIDE       = 0x28;
 constexpr uint32_t ANIM_STATE        = 0x0A;      // int16
@@ -71,7 +76,8 @@ constexpr uint32_t HOST_READ_SLOT = 0xE0;         // const uint8_t* (int slot): 
 // What the map marks.
 enum MarkKind : uint8_t { kMarkKeyhole = 1, kMarkPuzzle = 2, kMarkLever = 3, kMarkDoor = 4, kMarkHatch = 5, kMarkItem = 6, kMarkVehicle = 7,
                           kMarkFloor = 8,         // a floor of another colour (Room::secret, danger): no marker on the map, only a line of its key
-                          kMarkBlock = 9 };       // she pushes and pulls it. The floor it stands on is a block higher, a wall if that is the ceiling
+                          kMarkBlock = 9,         // she pushes and pulls it. The floor it stands on is a block higher, a wall if that is the ceiling
+                          kMarkEnemy = 10, kMarkAlly = 11 };   // lines of the key too: on the map they are no markers, as they move (trmap::Being)
 // What lies about to be picked up (kMarkItem), by what it is for. Not the crystals that save the game.
 enum ItemSort : uint8_t { kItemKey = 0, kItemPiece = 1, kItemMedipack = 2, kItemWeapon = 3, kItemAmmo = 4, kItemFlares = 5, kItemSecret = 6 };
 struct Marked {
@@ -90,6 +96,18 @@ struct Trap {
     uint8_t sort;
     int8_t not_in = 0;             // a level where the object is something else, 0 = none
 };
+
+// Of those that are alive, the ones that are not after her.
+enum FriendSort : uint8_t { kFriend = 0,                      // whatever she does
+                            kFriendOfAll = 1,                 // until she hurts one of them: Game::angry
+                            kFriendUntilHurt = 2,             // each for itself
+                            kFriendGuard = 3,                 // the same, but in one level and in New Game+ an enemy like the others
+                            kNobody = 4 };                    // it is alive for the game only: a target to shoot at
+struct Friend {
+    int16_t first, count;
+    uint8_t sort;
+};
+constexpr int GUARDS_FIGHT_IN = 19, NO_PLUS_FROM = 20;        // III: that level; those from which on New Game+ does not count
 
 struct Game {
     uint32_t bit;                  // TRML_GAME_TR1...
@@ -119,6 +137,9 @@ struct Game {
     uint32_t overlaps;             // uint16*: box numbers, the last one of a box with bit 15
     uint32_t fly_zones;            // int16*[2], by the flip map: a number for each box, the same for those a swimmer can go between
     uint32_t box_count;            // int32
+    uint32_t sight;                // int (Point* from, Point* to; int32 x, y, z, int16 room): 1 = nothing of the level is between; `to` is changed
+    uint32_t angry;                // int32, II: 1 = the monks are after her; 0 = the game has none
+    uint32_t plus;                 // uint8, III: New Game+
     uint32_t calculate_target;     // int (int32 to[3], ITEM*, LOT*): where the game works out her way; only for the tests as well
     int swim_depth;                // water up to here she wades through, deeper she swims; 0 = in any water
     bool triangles;                // a floor or ceiling can be two triangles, and GetFloor goes by its lowest or highest corner
@@ -132,12 +153,13 @@ struct Game {
     int16_t gong;                  // a keyhole of sorts: nothing in it says that it has been struck; 0 = the game has none
     Marked marked[24];
     Trap traps[24];
+    Friend friends[6];
     const char* level_names[28];   // in the game's TEXT\<language>\STRINGS.TXT, by level number
 };
 
 inline constexpr Game TR1 = {
     TRML_GAME_TR1, 0x33EA90, 0x105AB8, 0x4F4BD0, 0x420C30, 0x420D68, 0x420A60, 0x420D64, 0x420D78, 0x420D80, 0x420DA0,
-    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, 0, 0x4F4BE4, 0x420CA8, 0x420D40, 0x420D48, 0x420D50, 0x420D60, 0x2D50, 0, false, 191, 129, 110, 118, 122, 37, 35, 1, 68, 0, 0,
+    0x420C40, 0x420C50, 0x1FED0, 0x9A20, 0x9E30, 0x1AAC0, 0x4F45C0, 0x420D70, 0, 0x4F4BE4, 0x420CA8, 0x420D40, 0x420D48, 0x420D50, 0x420D60, 0x59760, 0, 0, 0x2D50, 0, false, 191, 129, 110, 118, 122, 37, 35, 1, 68, 0, 0,
     {{137, 4, kMarkKeyhole, 0}, {118, 4, kMarkPuzzle, 0}, {122, 4, kMarkPuzzle, 0},
      {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0},
      {129, 4, kMarkItem, kItemKey}, {110, 4, kMarkItem, kItemPiece}, {126, 1, kMarkItem, kItemPiece}, {141, 3, kMarkItem, kItemPiece},   // (126 the lead bar, 143 the Scion)
@@ -145,13 +167,14 @@ inline constexpr Game TR1 = {
     // swinging blade; darts; slamming doors; sword of Damocles; hammer of Thor; lightning; falling ceiling; lava; flames
     {{36, 1, kTrapFixed}, {40, 1, kTrapFixed}, {42, 1, kTrapFixed}, {43, 1, kTrapOnce}, {44, 1, kTrapFixed}, {46, 1, kTrapFixed}, {53, 1, kTrapOnce},
      {177, 1, kTrapFixed}, {179, 1, kTrapFixed}},
+    {},
     {"LVL_GYM", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3A", "LVL_LEVEL3B", "LVL_LEVEL4", "LVL_LEVEL5", "LVL_LEVEL6",
      "LVL_LEVEL7A", "LVL_LEVEL7B", "LVL_LEVEL8A", "LVL_LEVEL8B", "LVL_LEVEL8C", "LVL_LEVEL10A", "LVL_LEVEL10B",
      "LVL_LEVEL10C", "LVL_EGYPT", "LVL_CAT", "LVL_END", "LVL_END2"}};
 
 inline constexpr Game TR2 = {
     TRML_GAME_TR2, 0x37CBB0, 0x15F208, 0x532D2C, 0x434D30, 0x45EEE0, 0x434B58, 0x434E1C, 0x532700, 0x45EEE8, 0x45EF00,
-    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, 0x37CA28, 0, 0x434E88, 0x434DE0, 0x434DF0, 0x434E00, 0x434E18, 0x47E0, 730, false, 265, 193, 174, 182, 186, 59, 55, 3, 117, 63, 226,
+    0x434E20, 0x434E30, 0x3AF80, 0xD920, 0xDD30, 0x26720, 0x532720, 0x434EB0, 0x37CA28, 0, 0x434E88, 0x434DE0, 0x434DF0, 0x434E00, 0x434E18, 0x8ABB0, 0x15F204, 0, 0x47E0, 730, false, 265, 193, 174, 182, 186, 59, 55, 3, 117, 63, 226,
     {{201, 4, kMarkKeyhole, 0}, {226, 1, kMarkKeyhole, 1}, {227, 1, kMarkKeyhole, 1},   // (the gong and the detonator: the second key)
      {182, 4, kMarkPuzzle, 0}, {186, 4, kMarkPuzzle, 0},
      {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0},
@@ -162,13 +185,14 @@ inline constexpr Game TR2 = {
     // springboard; spikes that come down; fans; swinging box; mine
     {{58, 1, kTrapAlways}, {62, 1, kTrapFixed}, {64, 1, kTrapFixed}, {76, 3, kTrapFan}, {79, 1, kTrapOnce}, {80, 1, kTrapLane}, {81, 2, kTrapFixed},
      {84, 1, kTrapOnce}, {86, 1, kTrapAlways}, {87, 1, kTrapFixed}, {94, 2, kTrapFan}, {96, 1, kTrapAlways}, {222, 1, kTrapOnce}},
+    {{53, 2, kFriendOfAll}, {260, 1, kFriend}},   // the monks; Winston
     {"LVL_ASSAULT", "LVL_WALL", "LVL_BOAT", "LVL_VENICE", "LVL_OPERA", "LVL_RIG", "LVL_PLATFORM", "LVL_UNWATER", "LVL_KEEL",
      "LVL_LIVING", "LVL_DECK", "LVL_SKIDOO", "LVL_MONASTRY", "LVL_CATACOMB", "LVL_ICECAVE", "LVL_EMPRTOMB", "LVL_FLOATING",
      "LVL_XIAN", "LVL_HOUSE", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3", "LVL_LEVEL4", "LVL_LEVEL5"}};
 
 inline constexpr Game TR3 = {
     TRML_GAME_TR3, 0x3D6AD0, 0x1B882C, 0x594E28, 0x495E30, 0x496D00, 0x495C58, 0x495EB8, 0x4C0D28, 0x4C0D30, 0x4C0D40,
-    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, 0x3D6948, 0x594E3C, 0x496CE8, 0, 0, 0, 0, 0, 730, true, 376, 224, 205, 213, 217, 87, 83, 3, 142, 0, 0,
+    0x496C80, 0x496C90, 0x4FD40, 0x229D0, 0x22EB0, 0x3E540, 0x594580, 0x496C58, 0x3D6948, 0x594E3C, 0x496CE8, 0, 0, 0, 0, 0xD4BE0, 0, 0x594E54, 0, 730, true, 376, 224, 205, 213, 217, 87, 83, 3, 142, 0, 0,
     {{232, 4, kMarkKeyhole, 0}, {295, 1, kMarkKeyhole, 1},    // (the detonator in Nevada: the second key)
      {213, 4, kMarkPuzzle, 0}, {217, 4, kMarkPuzzle, 0},
      {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0},
@@ -179,6 +203,8 @@ inline constexpr Game TR3 = {
     // spikes that come down; propeller (in the meteorite's cavern it is the meteorite), fan, stamper; electric field
     {{67, 2, kTrapFixed}, {86, 1, kTrapFixed}, {91, 1, kTrapAlways}, {94, 1, kTrapFixed}, {106, 1, kTrapAlways}, {107, 1, kTrapOnce}, {108, 1, kTrapLane},
      {111, 1, kTrapFixed}, {113, 1, kTrapOnce}, {116, 1, kTrapFixed}, {119, 1, kTrapFan, 19}, {120, 1, kTrapFan}, {121, 1, kTrapFixed}, {292, 1, kTrapFixed}},
+    // the soldiers of the crash site, the prisoners; the guards with a flamethrower; Winston, also in his uniform; the targets in the garden
+    {{37, 1, kFriendUntilHurt}, {62, 1, kFriendUntilHurt}, {50, 1, kFriendGuard}, {360, 2, kFriend}, {30, 1, kNobody}},
     {"LVL_HOUSE", "LVL_JUNGLE", "LVL_TEMPLE", "LVL_QUADCHAS", "LVL_TONYBOSS", "LVL_SHORE", "LVL_CRASH", "LVL_RAPIDS",
      "LVL_TRIBOSS", "LVL_ROOFS", "LVL_SEWER", "LVL_TOWER", "LVL_OFFICE", "LVL_NEVADA", "LVL_COMPOUND", "LVL_AREA51",
      "LVL_ANTARC", "LVL_MINES", "LVL_CITY", "LVL_CHAMBER", "LVL_STPAUL", "LVL_SCOTLAND", "LVL_WILLSDEN", "LVL_CHUNNEL",

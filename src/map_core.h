@@ -66,7 +66,7 @@ struct Room {
 // Markers: the things she works with to get on (keyholes, puzzle slots, levers), the doors they open, vehicles and what lies about,
 // shown once she has seen where they are, with how they stand now.
 using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch, tomb::kMarkItem, tomb::kMarkVehicle, tomb::kMarkFloor,
-      tomb::kMarkBlock;
+      tomb::kMarkBlock, tomb::kMarkEnemy, tomb::kMarkAlly;
 using tomb::kItemKey, tomb::kItemPiece, tomb::kItemMedipack, tomb::kItemWeapon, tomb::kItemAmmo, tomb::kItemFlares, tomb::kItemSecret;
 // What opens a door or a hatch, from the level's triggers: the strongest of those that work on it. kLockNone: nothing
 // does (scenery, or open from the start); kLockWalk: walking up to it (or past a spot); kLockOther: something else
@@ -112,6 +112,18 @@ struct Deck {
     int y_at(int fx, int fz) const;
     bool operator==(const Deck&) const = default;
 };
+
+// Somebody alive that she has in sight. They come and go and move all the time, so they are no markers of the level.
+struct Being {
+    int x = 0, y = 0, z = 0;              // world
+    int yaw = 0;                          // 65536 = 360 degrees, 0 = facing +z
+    bool ally = false;                    // not after her
+    bool operator==(const Being&) const = default;
+};
+enum BeingSort : uint8_t { kNoBeing = 0, kEnemy = 1, kAlly = 2 };
+// What an item is to her now: `object` its OBJECT_INFO; angry, plus: what is at Game::angry, Game::plus. Only who is alive and has been set off: before
+// that some are statues, or lie in wait.
+BeingSort being_sort(const uint8_t* item, const uint8_t* object, int level, bool angry, bool plus);
 
 // The player's own pins, put on the big map by hand: a place to come back to, one to be careful at, one that is done with, one where there is nothing.
 enum PinKind : uint8_t { kPinAgain = 0, kPinCareful = 1, kPinDone = 2, kPinNothing = 3, kPinKinds = 4 };
@@ -225,6 +237,9 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
 // trapdoor: explored floor next to it, of about its height. Returns how many were new.
 int find_marks(Level& L, uint32_t now_ms);
 
+// Is a shut trapdoor, or a floor that falls when she steps on it, on the straight line between two points? (The game's own sight goes through them.)
+bool floor_between(const Level& L, int x0, int y0, int z0, int x1, int y1, int z1);
+
 // clear_seen forgets the markers that were found and the levers that were used too.
 void clear_seen(Level& L);
 int count_seen(const Level& L);
@@ -277,6 +292,8 @@ int height_at(const Level& L, int x, int z, int y);
 int pin_at(const std::vector<Pin>& pins, const MarkView& v, int y);
 // The pins, always upright. chosen: larger, with a glow. Those to come back to or to be careful at are pointers on the circle when they are outside it.
 void paint_pins(const std::vector<Pin>& pins, const MarkView& v, uint32_t* pix, int w, int h, int chosen = -1);
+// Those in sight, each with a tip where it faces: enemies red, allies green with a light middle. Enemies outside the circle are pointers on it.
+void paint_beings(const std::vector<Being>& beings, const MarkView& v, uint32_t* pix, int w, int h);
 // A small cross, open in the middle: where a pin would go.
 void cross(uint32_t* pix, int w, int h, double cx, double cy, double size);
 // One marker's icon at (cx, cy), radius s pixels (the big map's key uses it too; a floor's letter or arrow only with `have`).
