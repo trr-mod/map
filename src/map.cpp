@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.13", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.14", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -23,7 +23,7 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586 / 65536;
 
-trml::Value map_key, reveal, marks_on, items_on, blocks_on, climbs_on, secrets_on, vehicles_on, dangers_on, letters_on, mini_on, corner, mini_size, mini_blocks, turns;
+trml::Value map_key, reveal, marks_on, items_on, blocks_on, climbs_on, secrets_on, vehicles_on, dangers_on, letters_on, pins_on, mini_on, corner, mini_size, mini_blocks, turns;
 std::wstring game_text;                  // the game's folder of texts
 
 trmap::Show show_now() {
@@ -184,7 +184,7 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
 }
 
 bool map_draw(const TrmlFrame& f) {
-    const level::Now now = level::now();
+    level::Now now = level::now();
     if (!now.level) return false;
     const TrmlInput& in = *f.input;
     const auto held = [&](std::initializer_list<int> keys) {
@@ -206,25 +206,13 @@ bool map_draw(const TrmlFrame& f) {
     }
     if (in.right_pressed || (in.keys[VK_SPACE] & 2) || (in.keys['C'] & 2) || (in.pad_pressed & 0x1000)) centre(now.pose);
     if (in.pad_held || in.stick_x != 0 || in.stick_y != 0 || in_out != std::round(in_out)) pad_used = true;
-    else if (in.mouse_dx || in.mouse_dy || in.wheel || held({'W', 'A', 'S', 'D', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT})) pad_used = false;
+    else if (in.mouse_dx || in.mouse_dy || in.wheel || held({'W', 'A', 'S', 'D', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT, 'P', VK_RETURN, VK_DELETE, VK_BACK})) pad_used = false;
 
     int hers = 0;
     std::vector<int> heights;
     storey += ((in.keys[VK_PRIOR] & 2) || (in.pad_pressed & 0x200)) - ((in.keys[VK_NEXT] & 2) || (in.pad_pressed & 0x100)) + (by_storey ? in.wheel : 0);
 
     const trmap::Show show = show_now();
-    const char* const language = trml::language();
-    const Look style = {f};
-    static Signature sig;
-    sig.begin();
-    for (const double v : {double(style.old), double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
-                           double(now.pose.yaw), as_number(show), double(pad_used), double(storey)})
-        sig.add(v);
-    if (!f.fresh && !sig.changed()) return false;
-    sig.drawn();
-
-    text_language(language);
-    const Picture p = {f.pixels, f.w, f.h};
     trmap::View v;
     v.cx = cx;
     v.cz = cz;
@@ -236,17 +224,62 @@ bool map_draw(const TrmlFrame& f) {
     v.lara_y = now.pose.y;
     v.lara_z = now.pose.z;
     v.lara_yaw = now.pose.yaw;
-    heights = trmap::storeys(*now.level, now.pose.y, &hers);
-    storey = std::clamp(storey, -hers, static_cast<int>(heights.size()) - 1 - hers);
-    v.storey = storey != 0;
-    v.from_y = heights[hers + storey];
     v.show = show;                           // (no pings: the game stands still)
+    const auto look = [&] {
+        heights = trmap::storeys(*now.level, now.pose.y, &hers);
+        storey = std::clamp(storey, -hers, static_cast<int>(heights.size()) - 1 - hers);
+        v.storey = storey != 0;
+        v.from_y = heights[hers + storey];
+    };
+    // The pin in the middle, and the height of the floor there.
+    const auto middle = [&](int* y) {
+        *y = trmap::height_at(*now.level, static_cast<int>(std::floor(cx)), static_cast<int>(std::floor(cz)), v.from_y);
+        return trmap::pin_at(*now.pins, trmap::mark_view(v), *y);
+    };
+    const bool put = (in.keys['P'] & 2) || (in.keys[VK_RETURN] & 2) || (in.pad_pressed & 0x4000);
+    const bool take = (in.keys[VK_DELETE] & 2) || (in.keys[VK_BACK] & 2) || (in.pad_pressed & 0x8000);
+    if (pins_on && (put || take)) {
+        look();
+        int y;
+        const int i = middle(&y);
+        std::vector<trmap::Pin> pins = *now.pins;
+        if (i >= 0 && take) pins.erase(pins.begin() + i);
+        else if (i >= 0) pins[i].kind = static_cast<uint8_t>((pins[i].kind + 1) % trmap::kPinKinds);
+        else if (put && pins.size() < trmap::kMostPins) pins.push_back({static_cast<int>(std::floor(cx)), y, static_cast<int>(std::floor(cz)), trmap::kPinAgain});
+        if (pins != *now.pins) {
+            level::set_pins(std::move(pins));
+            now = level::now();
+            if (!now.level) return false;
+        }
+    }
+
+    const char* const language = trml::language();
+    const Look style = {f};
+    static Signature sig;
+    sig.begin();
+    for (const double v : {double(static_cast<bool>(pins_on)), double(style.old), double(language[0] * 256 + language[1]), cx * 4, cz * 4, zoom * 1e7, double(now.version), double(now.pose.x), double(now.pose.z),
+                           double(now.pose.yaw), as_number(show), double(pad_used), double(storey)})
+        sig.add(v);
+    if (!f.fresh && !sig.changed()) return false;
+    sig.drawn();
+
+    text_language(language);
+    const Picture p = {f.pixels, f.w, f.h};
+    look();
     v.secrets = show.secrets;
     v.dangers = show.dangers;
     v.letters = show.letters;
     v.climbs = show.climbs;
     v.bg = style.c.bottom;
     trmap::paint(*now.level, v, f.pixels);
+    int chosen = -1;
+    if (pins_on) {
+        int y;
+        chosen = middle(&y);
+        trmap::paint_pins(*now.pins, trmap::mark_view(v), f.pixels, f.w, f.h, chosen);
+        // (her arrow marks the middle well enough)
+        if (storey || cx != now.pose.x || cz != now.pose.z) trmap::cross(f.pixels, f.w, f.h, f.w * 0.5, f.h * 0.5, std::max(9.0, f.h * 0.016));
+    }
 
     const int margin = std::max(18, f.h * 30 / 1000), small = std::max(11, f.h * 19 / 1000);
     char other[64];
@@ -267,12 +300,16 @@ bool map_draw(const TrmlFrame& f) {
     style.write("N", FACE_TEXT, small, static_cast<int>(nx), static_cast<int>(ny - cs * 1.25), ALIGN_CENTRE, north, true);
     std::string help;
     const auto say = [&](const std::string& what) { help += (help.empty() ? "" : "   \xC2\xB7   ") + what; };
-    if (pad_used) {
-        for (const char* what : {tr("left stick: move"), tr("LT / RT: zoom"), "A: Lara", tr("B: close")}) say(what);
+    if (chosen >= 0) {
+        for (const char* what : pad_used ? std::initializer_list<const char*>{tr("X: next symbol"), tr("Y: remove the pin")} : std::initializer_list<const char*>{tr("P: next symbol"), tr("Del: remove the pin")}) say(what);
+    } else if (pad_used) {
+        for (const char* what : {tr("left stick: move"), tr("LT / RT: zoom"), "A: Lara"}) say(what);
+        if (pins_on) say(tr("X: pin"));
     } else {
         for (const char* what : {tr("drag / W A S D: move"), tr("wheel / + -: zoom"), tr("right click / Space: Lara")}) say(what);
-        say((map_key ? map_key.shown() + " / " : "") + tr("Esc: close"));
+        if (pins_on) say(tr("P: pin"));
     }
+    say(pad_used ? tr("B: close") : (map_key ? map_key.shown() + " / " : "") + tr("Esc: close"));
     if (style.old) {
         const int half = style.width(help, small) / 2 + pad, high = f.h * 16 / 1000;
         style.box(f.w / 2 - half, f.h - margin - high, f.w / 2 + half, f.h - margin + high);
@@ -306,7 +343,8 @@ bool mini_draw(const TrmlFrame& f) {
     const Look style = {f};
     static Signature sig;
     sig.begin();
-    for (const double v : {double(style.old), double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
+    const bool pins = pins_on && !now.pins->empty();
+    for (const double v : {double(pins), double(style.old), double(at.x / 8), double(at.y / 64), double(at.z / 8), double(at.yaw / 64), up * 360, blocks,
                            double(now.version), as_number(show), ping ? double(ms) : 0.0})
         sig.add(v);
     if (!f.fresh && !sig.changed()) return false;
@@ -333,7 +371,7 @@ bool mini_draw(const TrmlFrame& f) {
     v.bg_alpha = 0.62f;
     trmap::paint(*now.level, v, north_up.data());
     trmap::minimap(north_up.data(), d, up, at.yaw * kTurn, size, f.pixels, style.rim);
-    if (show.any()) {
+    if (show.any() || pins) {
         trmap::MarkView mv;
         mv.show = show;
         mv.cx = at.x;
@@ -346,6 +384,7 @@ bool mini_draw(const TrmlFrame& f) {
         mv.icon = std::clamp(size * 0.032, 5.5, 11.0);
         mv.now_ms = ms;
         trmap::paint_marks(*now.level, mv, f.pixels, size, size);
+        if (pins) trmap::paint_pins(*now.pins, mv, f.pixels, size, size);
         // Her arrow stays on top of a marker she stands on.
         trmap::arrow(f.pixels, size, size, size * 0.5, size * 0.5, at.yaw * kTurn - up, std::clamp(size * 0.075, 9.0, 20.0), 1.f, 0.66f, 0.20f);
     }
@@ -401,6 +440,9 @@ bool mod_init(trml::Mod& mod) {
 
     letters_on = mod.toggle("letters", "Letters and arrows", true,
                             {.desc = "Written on the floors: S a secret, T a trap, an arrow where a slope or a current takes her."});
+
+    pins_on = mod.toggle("pins", "Your pins", true,
+                         {.desc = "Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol."});
 
     mod.heading("Minimap");
     mini_on = mod.toggle("minimap", "Minimap", true);

@@ -1103,7 +1103,7 @@ void put32(std::vector<uint8_t>& v, uint32_t x) {
 }
 }  // namespace
 
-std::vector<uint8_t> save_seen(const Level& L) {
+std::vector<uint8_t> save_seen(const Level& L, const std::vector<Pin>& pins) {
     std::vector<uint8_t> v;
     put32(v, kMagic);
     put32(v, kVersion);
@@ -1128,10 +1128,17 @@ std::vector<uint8_t> save_seen(const Level& L) {
         v.push_back(static_cast<uint8_t>(m.object >> 8));
         v.push_back(static_cast<uint8_t>((m.found ? 1 : 0) | (m.used ? 2 : 0)));
     }
+    if (pins.empty()) return v;
+    put32(v, static_cast<uint32_t>(pins.size()));
+    for (const Pin& p : pins) {
+        for (const int at : {p.x, p.y, p.z}) put32(v, static_cast<uint32_t>(at));
+        v.push_back(p.kind);
+    }
     return v;
 }
 
-bool load_seen(Level& L, const uint8_t* data, size_t n) {
+bool load_seen(Level& L, const uint8_t* data, size_t n, std::vector<Pin>* pins) {
+    if (pins) pins->clear();
     auto get32 = [&](size_t off) {
         uint32_t x = 0;
         for (int b = 0; b < 4; ++b) x |= static_cast<uint32_t>(data[off + b]) << (8 * b);
@@ -1167,6 +1174,13 @@ bool load_seen(Level& L, const uint8_t* data, size_t n) {
                 m.found_ms = 0;
             }
     }
+    if (!pins || off + 4 > n) return true;
+    const uint32_t count = get32(off);
+    off += 4;
+    if (count > kMostPins || count > (n - off) / 13) return true;
+    for (uint32_t i = 0; i < count; ++i, off += 13)
+        if (data[off + 12] < kPinKinds)
+            pins->push_back({static_cast<int>(get32(off)), static_cast<int>(get32(off + 4)), static_cast<int>(get32(off + 8)), data[off + 12]});
     return true;
 }
 
@@ -1536,9 +1550,9 @@ void star(uint32_t* pix, int w, int h, double cx, double cy, double s, Rgb c, fl
 constexpr double kLetterS[11][2] = {{0.27, -0.33}, {0.13, -0.46}, {-0.13, -0.46}, {-0.27, -0.32}, {-0.22, -0.13}, {0.0, 0.0},
                                     {0.22, 0.13}, {0.27, 0.32}, {0.13, 0.46}, {-0.13, 0.46}, {-0.27, 0.33}};
 constexpr double kLetterT[4][2] = {{-0.33, -0.45}, {0.33, -0.45}, {0.0, -0.45}, {0.0, 0.47}};
-template <int N> void letter(uint32_t* pix, int w, int h, double cx, double cy, double s, const double (&at)[N][2], double turn, Rgb c, float a) {
+template <int N> void letter(uint32_t* pix, int w, int h, double cx, double cy, double s, const double (&at)[N][2], double turn, Rgb c, float a, double thick = 0.13) {
     double p[N][2];
-    const double cs = std::cos(turn), sn = std::sin(turn), r = std::max(1.0, s * 0.13) * 0.5;
+    const double cs = std::cos(turn), sn = std::sin(turn), r = std::max(1.0, s * thick) * 0.5;
     for (int i = 0; i < N; ++i) {
         p[i][0] = cx + (at[i][0] * cs - at[i][1] * sn) * s;
         p[i][1] = cy + (at[i][0] * sn + at[i][1] * cs) * s;
@@ -1576,6 +1590,66 @@ void block(uint32_t* pix, int w, int h, double cx, double cy, double half, doubl
     put(square, 4, half, 0, kInk, 0.9f * a);
     put(square, 4, half - std::max(1.0, half * 0.14), 0, kBlockCol, a);
     for (int q = 0; q < 4; ++q) put(head, 3, half, q, kInk, 0.8f * a);
+}
+
+const Rgb kPinCol[kPinKinds] = {{0.36f, 0.38f, 0.95f}, {0.88f, 0.20f, 0.16f}, {0.14f, 0.56f, 0.27f}, {0.42f, 0.45f, 0.50f}};
+constexpr double kPinHigh = 2.0;          // from its tip to the middle of its head, in radii of the head
+
+// A pin whose tip is at (cx, cy) and whose head is `r` pixels wide each way: ?, !, a tick or an x on it.
+void pin(uint32_t* pix, int w, int h, double cx, double cy, double r, uint8_t kind, float a) {
+    const double high = kPinHigh * r, top = cy - high;
+    // How far a point is from its edge (negative inside): a circle, drawn out to a point below.
+    const double lean = r / high, side = std::sqrt(1 - lean * lean);
+    const auto away = [&](double x, double y) {
+        const double px = std::abs(x - cx), py = y - top, k = -lean * px + side * py;
+        return k < 0 ? std::hypot(px, py) - r : k > side * high ? std::hypot(px, py - high) : side * px + lean * py - r;
+    };
+    const auto fill = [&](double more, Rgb c, float k) {
+        shade_box(pix, w, h, cx - r - more - 1, top - r - more - 1, cx + r + more + 1, cy + more + 1, c, k * a,
+                  [&](double x, double y) { return clampf(static_cast<float>(more + 0.5 - away(x, y)), 0.f, 1.f); });
+    };
+    const Rgb white = {0.98f, 0.98f, 0.96f};
+    const double rim = std::max(1.0, r * 0.15);
+    fill(1.2, kInk, 0.9f);
+    fill(0, white, 1.f);
+    fill(-rim, kPinCol[kind], 1.f);
+    const double s = r * 1.24, thick = 0.19;
+    static const double hook[8][2] = {{-0.25, -0.25}, {-0.17, -0.42}, {0.0, -0.49}, {0.18, -0.41}, {0.24, -0.24}, {0.15, -0.08}, {0.0, 0.03}, {0.0, 0.16}},
+                        stroke[2][2] = {{0.0, -0.48}, {0.0, 0.13}}, tick[3][2] = {{-0.38, 0.02}, {-0.10, 0.32}, {0.40, -0.34}},
+                        one[2][2] = {{-0.30, -0.30}, {0.30, 0.30}}, other[2][2] = {{-0.30, 0.30}, {0.30, -0.30}};
+    if (kind == kPinAgain) letter(pix, w, h, cx, top, s, hook, 0.0, white, a, thick);
+    if (kind == kPinCareful) letter(pix, w, h, cx, top, s, stroke, 0.0, white, a, thick);
+    if (kind == kPinAgain || kind == kPinCareful) disc(pix, w, h, cx, top + 0.43 * s, std::max(0.6, 0.12 * s), white, a);
+    if (kind == kPinDone) letter(pix, w, h, cx, top, s, tick, 0.0, white, a, thick);
+    if (kind == kPinNothing) letter(pix, w, h, cx, top, s, one, 0.0, white, a, thick), letter(pix, w, h, cx, top, s, other, 0.0, white, a, thick);
+}
+
+// On the circle, towards what is outside it: `turn` radians from up, clockwise.
+void pointer(uint32_t* pix, int w, int h, const MarkView& v, double turn, Rgb c) {
+    const double s = v.icon, r = v.clip - s * 0.55, fx = std::sin(turn), fy = -std::cos(turn);   // outward
+    const double tip[3][2] = {{fx * 0.75, fy * 0.75}, {-fy * 0.55 - fx * 0.35, fx * 0.55 - fy * 0.35}, {fy * 0.55 - fx * 0.35, -fx * 0.55 - fy * 0.35}};
+    double outline[3][2];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 2; ++j) outline[i][j] = tip[i][j] * 1.35;
+    shape(pix, w, h, v.ox + fx * r, v.oy + fy * r, s, outline, 3, kInk, 0.85f);
+    shape(pix, w, h, v.ox + fx * r, v.oy + fy * r, s, tip, 3, c, 1.f);
+}
+
+// From a world point to one on the picture, from (ox, oy): north up, then turned as minimap() turns it.
+struct Spot { double x, y; };
+Spot spot(const MarkView& v, double x, double z) {
+    const double ux = (x - v.cx) * v.ppu, uy = -(z - v.cz) * v.ppu, cs = std::cos(v.rot), sn = std::sin(v.rot);
+    return {ux * cs + uy * sn, -ux * sn + uy * cs};
+}
+double pin_size(const MarkView& v) { return v.icon * 0.95; }
+
+// Is there a floor on the map on that sector? *deck: the bridge that is there instead, looking from the height `y`; *fy: how high it is.
+bool drawn(const Level& L, int r, int k, int y, const Deck** deck, int* fy) {
+    const Room& R = L.rooms[r];
+    if (R.twin || !R.seen[k] || R.floor[k] == kWall || R.door[k] >= 0) return false;
+    *deck = deck_at(L, r, k, y);
+    *fy = *deck ? (*deck)->y_at(512, 512) : floor_y(R, k, 512, 512);
+    return true;
 }
 
 // A round badge (dark disc, coloured rim) for keyholes, slots, levers and the lock on a door.
@@ -1775,18 +1849,84 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
         }
     // Urgent ones beyond the minimap's edge: a small pointer on the rim toward each (the nearest few).
     std::sort(pips.begin(), pips.end(), [](const Pip& a, const Pip& b) { return a.d < b.d; });
-    for (size_t i = 0; i < pips.size() && i < 6; ++i) {
-        const Rgb c = kind_colour(*pips[i].m);
-        const double ang = pips[i].ang, r = v.clip - s * 0.55;
-        const double fx = std::sin(ang), fy = -std::cos(ang);   // outward
-        const double px = v.ox + fx * r, py = v.oy + fy * r;
-        const double tip[3][2] = {{fx * 0.75, fy * 0.75}, {-fy * 0.55 - fx * 0.35, fx * 0.55 - fy * 0.35},
-                                  {fy * 0.55 - fx * 0.35, -fx * 0.55 - fy * 0.35}};
-        const double outline[3][2] = {{tip[0][0] * 1.35, tip[0][1] * 1.35}, {tip[1][0] * 1.35, tip[1][1] * 1.35},
-                                      {tip[2][0] * 1.35, tip[2][1] * 1.35}};
-        shape(pix, w, h, px, py, s, outline, 3, kInk, 0.85f);
-        shape(pix, w, h, px, py, s, tip, 3, c, 1.f);
+    for (size_t i = 0; i < pips.size() && i < 6; ++i) pointer(pix, w, h, v, pips[i].ang, kind_colour(*pips[i].m));
+}
+
+int height_at(const Level& L, int x, int z, int y) {
+    int best = -1, high = y;
+    for (int r = 0; r < static_cast<int>(L.rooms.size()); ++r) {
+        const Room& R = L.rooms[r];
+        const int xi = (x - R.x) >> 10, zi = (z - R.z) >> 10;
+        const Deck* deck;
+        int fy;
+        if (xi < 0 || xi >= R.nx || zi < 0 || zi >= R.nz || !drawn(L, r, zi + xi * R.nz, y, &deck, &fy)) continue;
+        if (best >= 0 && std::abs(fy - y) > best) continue;     // (of two as near, the later one is on top)
+        best = std::abs(fy - y);
+        high = fy;
     }
+    return high;
+}
+
+int pin_at(const std::vector<Pin>& pins, const MarkView& v, int y) {
+    const double r = pin_size(v), reach = std::max(r * 1.15, kSector * v.ppu * 0.5);
+    double nearest = reach;
+    int found = -1;
+    for (size_t i = 0; i < pins.size(); ++i) {
+        if (std::min(std::abs(pins[i].y - y), std::abs(pins[i].y - v.lara_y)) > kStorey) continue;
+        // (its tip, its head, or what is between them)
+        const Spot at = spot(v, pins[i].x, pins[i].z);
+        const double away = std::hypot(at.x, at.y - std::clamp(at.y, 0.0, kPinHigh * r));
+        if (away > nearest) continue;
+        nearest = away;
+        found = static_cast<int>(i);
+    }
+    return found;
+}
+
+void paint_pins(const std::vector<Pin>& pins, const MarkView& v, uint32_t* pix, int w, int h, int chosen) {
+    struct Placed { Spot at; int i; };
+    std::vector<Placed> in, out;
+    const double r = pin_size(v);
+    for (size_t i = 0; i < pins.size(); ++i) {
+        const Spot at = spot(v, pins[i].x, pins[i].z);
+        const bool outside = v.clip > 0.0 && std::max(std::hypot(at.x, at.y), std::hypot(at.x, at.y - kPinHigh * r) + r) > v.clip;
+        if (!outside) in.push_back({at, static_cast<int>(i)});
+        else if (pins[i].kind == kPinAgain || pins[i].kind == kPinCareful) out.push_back({at, static_cast<int>(i)});
+    }
+    // From the top down: the lower ones stand in front.
+    std::sort(in.begin(), in.end(), [](const Placed& a, const Placed& b) { return a.at.y != b.at.y ? a.at.y < b.at.y : a.i < b.i; });
+    for (const Placed& p : in) {
+        const double x = v.ox + p.at.x, y = v.oy + p.at.y;
+        if (x < -4 * r || y < -4 * r || x > w + 4 * r || y > h + 4 * r) continue;
+        const float la = std::max(v.storey ? 0.16f : 0.45f, layer_alpha(std::abs(pins[p.i].y - v.lara_y), v.storey));
+        if (p.i == chosen) glow(pix, w, h, x, y - kPinHigh * r, r * 2.8, 1.f, 1.f, 0.9f, 0.8f);
+        pin(pix, w, h, x, y, p.i == chosen ? r * 1.2 : r, pins[p.i].kind, p.i == chosen ? 1.f : la);
+    }
+    std::sort(out.begin(), out.end(), [](const Placed& a, const Placed& b) { return std::hypot(a.at.x, a.at.y) < std::hypot(b.at.x, b.at.y); });
+    for (size_t i = 0; i < out.size() && i < 6; ++i) pointer(pix, w, h, v, std::atan2(out[i].at.x, -out[i].at.y), kPinCol[pins[out[i].i].kind]);
+}
+
+void cross(uint32_t* pix, int w, int h, double cx, double cy, double size) {
+    for (const bool ink : {true, false})
+        for (int i = 0; i < 4; ++i) {
+            const double fx = (i == 1) - (i == 3), fy = (i == 2) - (i == 0);
+            seg(pix, w, h, cx + fx * size * 0.45, cy + fy * size * 0.45, cx + fx * size, cy + fy * size, size * 0.14 + (ink ? 2.4 : 0.0), ink ? kInk : kWallCol, ink ? 0.8f : 1.f);
+        }
+}
+
+MarkView mark_view(const View& v) {
+    MarkView mv;
+    mv.show = v.show;
+    mv.cx = v.cx;
+    mv.cz = v.cz;
+    mv.ox = v.w * 0.5;
+    mv.oy = v.h * 0.5;
+    mv.ppu = v.ppu;
+    mv.lara_y = v.storey ? v.from_y : v.lara ? v.lara_y : 0;
+    mv.storey = v.storey;
+    mv.icon = clampf(static_cast<float>(kSector * v.ppu * 0.30), 7.f, 13.f);
+    mv.now_ms = v.now_ms;
+    return mv;
 }
 
 void paint(const Level& L, const View& v, uint32_t* pix) {
@@ -1800,14 +1940,10 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
     std::vector<Cell> cells;
     const int ref = v.storey ? v.from_y : v.lara ? v.lara_y : 0;
     for (int r = 0; r < static_cast<int>(L.rooms.size()); ++r) {
-        const Room& R = L.rooms[r];
-        if (R.twin) continue;
-        for (int k = 0; k < R.sectors(); ++k) {
-            if (!R.seen[k] || R.floor[k] == kWall || R.door[k] >= 0) continue;
-            const Deck* deck = deck_at(L, r, k, ref);
-            const int fy = deck ? deck->y_at(512, 512) : floor_y(R, k, 512, 512);
-            cells.push_back({std::abs(fy - ref), r, k, fy, deck});
-        }
+        const Deck* deck;
+        int fy;
+        for (int k = 0; k < L.rooms[r].sectors(); ++k)
+            if (drawn(L, r, k, ref, &deck, &fy)) cells.push_back({std::abs(fy - ref), r, k, fy, deck});
     }
     std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) {
         if (a.dist != b.dist) return a.dist > b.dist;
@@ -1957,20 +2093,7 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
             if (climb & kSides[s]) rungs(pix, w, h, X0, Y0, X1, Y1, s, la);
     }
 
-    if (v.show.any()) {
-        MarkView mv;
-        mv.show = v.show;
-        mv.cx = v.cx;
-        mv.cz = v.cz;
-        mv.ox = w * 0.5;
-        mv.oy = h * 0.5;
-        mv.ppu = v.ppu;
-        mv.lara_y = ref;
-        mv.storey = v.storey;
-        mv.icon = clampf(static_cast<float>(S * 0.30), 7.f, 13.f);
-        mv.now_ms = v.now_ms;
-        paint_marks(L, mv, pix, w, h);
-    }
+    if (v.show.any()) paint_marks(L, mark_view(v), pix, w, h);
 
     if (v.lara && v.marker) {
         const double lx = (v.lara_x - v.cx) * v.ppu + w * 0.5, ly = h * 0.5 - (v.lara_z - v.cz) * v.ppu;

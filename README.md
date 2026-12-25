@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.13.
+Versione 1.14.
 
 ## Giochi
 
@@ -50,6 +50,8 @@ casella c'è un segno solo: prima la S, poi la T, poi la freccia. Si spengono tu
 | Zoom | rotella, + / - | LT / RT |
 | Cambiare piano | Pag su e Pag giù, o Maiusc + rotella | RB e LB |
 | Tornare a Lara | clic destro, Spazio | A |
+| Mettere un segnalino, cambiarne il simbolo | P o Invio | X |
+| Togliere un segnalino | Canc | Y |
 
 La mappa si apre al piano di Lara. Se in ciò che ha visto ci sono altri piani, sotto il titolo c'è scritto quale stai guardando: +1 è il
 primo sopra il suo, -1 il primo sotto. Il piano scelto è a colori pieni e gli altri quasi spariscono. Tornando a Lara, o riaprendo
@@ -57,6 +59,11 @@ la mappa, si torna al suo. La minimappa resta sempre al piano di Lara.
 
 Le pareti che Lara può scalare (nel II e nel III) hanno una fila di pioli verdi sul loro lato, vista dal pavimento o da un piano più in
 alto. Dove nel III può appendersi al soffitto, la casella è attraversata da sbarre verdi. Si spengono con "Pareti da scalare".
+
+I segnalini li metti tu, al centro della mappa: quando la apri è il punto in cui sta Lara, e se la sposti lo indica un piccolo mirino.
+Premendo di nuovo sullo stesso segnalino cambia il simbolo: **?** per un posto in cui tornare, **!** per uno in cui stare attenti, **✓** per
+uno finito, **×** per uno dove non c'è niente. Si vedono anche sulla minimappa, e quelli con ? e ! hanno una freccia sul suo bordo quando sono
+lontani. Ogni livello ne tiene fino a 100. Si nascondono con "I tuoi segnalini".
 
 Un ponte si vede quando Lara è alla sua altezza o più in alto; da sotto si vede ciò che c'è sotto. Il ponte levatoio del II compare quando
 è abbassato.
@@ -98,7 +105,7 @@ Tasti, angolo, dimensione, area mostrata e distanza di vista si cambiano nella p
 ## La mappa e i salvataggi
 
 La mappa si salva insieme alla partita. Se carichi un salvataggio, anche dopo la morte di Lara, torna com'era in quel momento, leve
-comprese; ciò che hai visto dopo l'ultimo salvataggio si perde, come il resto. Una nuova partita o un livello ricominciato partono
+e segnalini compresi; ciò che hai visto o segnato dopo l'ultimo salvataggio si perde, come il resto. Una nuova partita o un livello ricominciato partono
 vuoti e non toccano le mappe degli altri salvataggi.
 
 I salvataggi del gioco vengono solo letti: la mod non li apre e non li cambia mai. Le mappe sono file suoi in `mods\map`, uno per

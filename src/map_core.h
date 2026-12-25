@@ -113,6 +113,15 @@ struct Deck {
     bool operator==(const Deck&) const = default;
 };
 
+// The player's own pins, put on the big map by hand: a place to come back to, one to be careful at, one that is done with, one where there is nothing.
+enum PinKind : uint8_t { kPinAgain = 0, kPinCareful = 1, kPinDone = 2, kPinNothing = 3, kPinKinds = 4 };
+struct Pin {
+    int x = 0, y = 0, z = 0;              // world: its tip, y the height of the floor under it
+    uint8_t kind = kPinAgain;
+    bool operator==(const Pin&) const = default;
+};
+constexpr size_t kMostPins = 100;         // on a level
+
 struct Level {
     int number = -1;
     uint32_t hash = 0;
@@ -221,9 +230,9 @@ void clear_seen(Level& L);
 int count_seen(const Level& L);
 // The seen bits and the markers found / used as a file, and back. load_seen refuses a file of another level (number,
 // hash, room count); a room whose grid size differs is skipped, a marker whose item is now another kind of thing too.
-// Files of version 1 (no markers) still load.
-std::vector<uint8_t> save_seen(const Level& L);
-bool load_seen(Level& L, const uint8_t* data, size_t n);
+// Files of version 1 (no markers) still load. The pins come last, if there are any: versions of the mod without them do not look there.
+std::vector<uint8_t> save_seen(const Level& L, const std::vector<Pin>& pins = {});
+bool load_seen(Level& L, const uint8_t* data, size_t n, std::vector<Pin>* pins = nullptr);
 
 struct View {
     double cx = 0.0, cz = 0.0;   // world x / z in the middle of the picture
@@ -260,6 +269,16 @@ struct MarkView {
     Show show;
 };
 void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h);
+// The one that goes with a picture by paint().
+MarkView mark_view(const View& v);
+// The height of the floor that paint() has on top at (x, z), looking from the height `y`; `y` itself where there is none.
+int height_at(const Level& L, int x, int z, int y);
+// The pin in the middle of the picture, -1 = none. y: the height of the floor there (one on another storey is not meant).
+int pin_at(const std::vector<Pin>& pins, const MarkView& v, int y);
+// The pins, always upright. chosen: larger, with a glow. Those to come back to or to be careful at are pointers on the circle when they are outside it.
+void paint_pins(const std::vector<Pin>& pins, const MarkView& v, uint32_t* pix, int w, int h, int chosen = -1);
+// A small cross, open in the middle: where a pin would go.
+void cross(uint32_t* pix, int w, int h, double cx, double cy, double size);
 // One marker's icon at (cx, cy), radius s pixels (the big map's key uses it too; a floor's letter or arrow only with `have`).
 void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, const Mark& m, float alpha = 1.f);
 // True while some marker's ping is still going (`now_ms`): the minimap keeps drawing until it ends.

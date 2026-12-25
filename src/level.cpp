@@ -24,7 +24,7 @@ constexpr int kRefreshTicks = 60;
 constexpr int kMarksTicks = 10;
 
 std::wstring g_folder;
-std::atomic<bool> g_save_asked{false};
+std::atomic<bool> g_save_asked{false}, g_pins_set{false};
 
 SRWLOCK g_lock = SRWLOCK_INIT;           // only around taking and swapping g_now
 Now g_now;
@@ -59,6 +59,14 @@ void publish(const Pose& pose, bool changed) {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+void publish(std::vector<trmap::Pin> pins) {
+    auto next = std::make_shared<const std::vector<trmap::Pin>>(std::move(pins));
+    AcquireSRWLockExclusive(&g_lock);
+    g_now.pins.swap(next);               // (the old ones are freed after the lock)
+    ++g_now.version;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 // ---- the file ----
 
 std::wstring file_path(const trmap::Level& l) {
@@ -69,7 +77,7 @@ std::wstring file_path(const trmap::Level& l) {
 
 void write(const std::wstring& path, const trmap::Level& l) {
     static bool told = false;
-    const std::vector<uint8_t> data = trmap::save_seen(l);
+    const std::vector<uint8_t> data = trmap::save_seen(l, *now().pins);
     const std::wstring tmp = path + L".tmp";
     CreateDirectoryW(g_folder.c_str(), nullptr);
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -90,7 +98,7 @@ void save() {
     if (!g_tied && !g_level.rooms.empty()) write(file_path(g_level), g_level);
 }
 
-bool load(const std::wstring& path, trmap::Level& l) {
+bool load(const std::wstring& path, trmap::Level& l, std::vector<trmap::Pin>* pins) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size = {};
@@ -101,7 +109,7 @@ bool load(const std::wstring& path, trmap::Level& l) {
         if (!ReadFile(f, data.data(), static_cast<DWORD>(data.size()), &got, nullptr) || got != data.size()) data.clear();
     }
     CloseHandle(f);
-    const bool ok = !data.empty() && trmap::load_seen(l, data.data(), data.size());
+    const bool ok = !data.empty() && trmap::load_seen(l, data.data(), data.size(), pins);
     if (!ok) trml::log("%ls does not fit this level: it starts empty", path.c_str());
     return ok;
 }
@@ -183,12 +191,12 @@ int save_number() { return game<int32_t>(tomb::now->save_data + tomb::SAVE_NUMBE
 
 // What the map was when the save was made that has just been loaded. A save from before the mod did that, or from another PC, has no
 // map: then what the level's file has, if there is one. Says where it is from; null: from nowhere.
-const char* restore(trmap::Level& l, int timer) {
+const char* restore(trmap::Level& l, int timer, std::vector<trmap::Pin>* pins) {
     if (g_tied) {
         const std::wstring path = saves::find(g_folder, {save_number(), timer});
-        if (!path.empty() && load(path, l)) return "from its saved game";
+        if (!path.empty() && load(path, l, pins)) return "from its saved game";
     }
-    return load(file_path(l), l) ? "from its file" : nullptr;
+    return load(file_path(l), l, pins) ? "from its file" : nullptr;
 }
 
 // Puts aside the maps of the saves that are no more. The game has all its saves in memory; they are only looked at.
@@ -237,6 +245,10 @@ int (*carried)(int) = [](int object) {
 
 void init(const std::wstring& folder) { g_folder = folder; }
 void save_soon() { g_save_asked = true; }
+void set_pins(std::vector<trmap::Pin> pins) {
+    publish(std::move(pins));
+    g_pins_set = true;
+}
 
 void follow_saves(trml::Mod& mod) {
     const uint8_t* b = tomb::SAVE_GAME_BYTES;
@@ -259,6 +271,7 @@ void tick(int radius) {
     const int count = game<int16_t>(tomb::now->room_count), number = game<int32_t>(tomb::now->level_number);
     const int timer = game<int32_t>(tomb::now->level_timer), flip = game<int32_t>(tomb::now->flip_status);
     bool changed = false;
+    g_dirty |= g_pins_set.exchange(false);
     if (g_tied && !g_tidied) {
         g_tidied = true;
         tidy();
@@ -272,6 +285,7 @@ void tick(int radius) {
         g_room_count = count;
         g_number = number;
         trmap::Level l;
+        std::vector<trmap::Pin> pins;
         l.number = number;
         if (trmap::read_rooms(rooms, count, floor_data, &l)) {
             read_floors(l, rooms, count, floor_data, flip);
@@ -279,7 +293,8 @@ void tick(int radius) {
             trmap::read_marks(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), &l);
             read_items(l);
             const bool fresh = timer < kFreshTicks;
-            const char* const from = fresh ? nullptr : restore(l, timer);
+            const char* const from = fresh ? nullptr : restore(l, timer, &pins);
+            publish(std::move(pins));
             trml::log("level %d: %d rooms, %zu markers; %s, %d sectors seen", number, count, l.marks.size(),
                       fresh ? "from its beginning" : from ? from : "no file yet", trmap::count_seen(l));
             g_level = std::move(l);
@@ -289,12 +304,14 @@ void tick(int radius) {
         } else {
             trml::log("level %d: its %d rooms cannot be read: no map here", number, count);
             g_level = {};
+            publish(std::move(pins));
         }
         g_since = GetTickCount64();
         g_look = changed = true;
         g_refresh_ticks = g_marks_ticks = 0;
     } else if (timer < g_timer && timer < kFreshTicks) {
         trmap::clear_seen(g_level);
+        publish(std::vector<trmap::Pin>());
         trml::log("level %d: started again, its map is empty", number);
         save();
         g_look = changed = true;

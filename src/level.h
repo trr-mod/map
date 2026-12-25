@@ -2,6 +2,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "../sdk/trml.hpp"
 #include "map_core.h"
@@ -15,8 +16,9 @@ struct Pose {
 };
 struct Now {
     std::shared_ptr<const trmap::Level> level;   // null: nothing to show
+    std::shared_ptr<const std::vector<trmap::Pin>> pins = std::make_shared<const std::vector<trmap::Pin>>();   // the player's own
     Pose pose;
-    unsigned version = 0;      // another one whenever the level has changed
+    unsigned version = 0;      // another one whenever the level or the pins have changed
 };
 
 void init(const std::wstring& folder);   // where the files go
@@ -25,6 +27,7 @@ void init(const std::wstring& folder);   // where the files go
 void follow_saves(trml::Mod& mod);
 void tick(int radius);                   // the game's thread, every tick; radius: how far she sees, in world units
 void save_soon();                        // at the next tick, if there is anything new. Any thread.
+void set_pins(std::vector<trmap::Pin> pins);   // the player has changed them: there at once, and kept with the map. Any thread.
 Now now();                               // any thread
 
 extern int (*carried)(int object);       // how many of it she has; the tests put their own

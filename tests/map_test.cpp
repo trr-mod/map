@@ -288,6 +288,20 @@ static void core_tests() {
     O.hash ^= 1;
     check(!trmap::load_seen(O, file.data(), file.size()), "another level's file: refused");
     check(!trmap::load_seen(M, file.data(), file.size() - 1), "a cut-off file: refused");
+    {
+        using Pins = std::vector<trmap::Pin>;
+        const Pins two = {{-5, -2048, 70000, trmap::kPinDone}, {1024, 256, 3, trmap::kPinAgain}};
+        Pins back = {{1, 2, 3, 0}};
+        check(trmap::load_seen(M, file.data(), file.size(), &back) && back.empty(), "a file without pins: none");
+        std::vector<uint8_t> with = trmap::save_seen(L, two);
+        check(with.size() == file.size() + 4 + 2 * 13 && std::equal(file.begin(), file.end(), with.begin()), "the pins come after all the rest, which is as it was");
+        check(trmap::load_seen(M, with.data(), with.size(), &back) && back == two && trmap::load_seen(M, with.data(), with.size()), "pins read back");
+        check(trmap::load_seen(M, with.data(), with.size() - 1, &back) && back.empty() && trmap::count_seen(M) == count, "damaged ones: none, but the map is there");
+        with[file.size() + 4 + 12] = trmap::kPinKinds;
+        check(trmap::load_seen(M, with.data(), with.size(), &back) && back == Pins{two[1]}, "one of a kind there is not is left out");
+        with[file.size() + 3] = 0x7F;
+        check(trmap::load_seen(M, with.data(), with.size(), &back) && back.empty(), "a number of them that makes no sense: none");
+    }
     trmap::Level G = L;
     trmap::clear_seen(G);
     G.rooms[2].nz = 6;
@@ -1522,6 +1536,143 @@ static void off_tests() {
     check(here(0x3E00, 0, 2) && here(0, 0, 2), "one that nothing switches off");
 }
 
+// The player's own pins: put, changed and taken away on the big map, shown on both, kept in the level's file.
+static void pins_tests() {
+    check(g_rows.at("pins").value == 1, "the pins are on from the start");
+    build_level();
+    static std::vector<uint8_t> items;
+    items.assign(8 * tomb::ITEM_STRIDE, 0);
+    for (int r = 0; r < 4; ++r) put<int16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, -1);
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->level_number, 18);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    stand(2, wx(2, 2), 2048, wz(2));
+    ticks();
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks();
+    const auto pins = [] { return *level::now().pins; };
+    using Pins = std::vector<trmap::Pin>;
+    check(pins().empty(), "none as a level begins");
+
+    Shown big("map"), small("minimap");
+    big.v.shown(big.v.user, 1);
+    uint64_t clock = 1000;
+    const auto press = [&](int key) {                   // (and lets it go)
+        big.keys[key] = 3;
+        const bool drew = big.draw(640, 360, clock += 16);
+        big.keys[key] = 0;
+        return drew;
+    };
+    const auto button = [&](uint32_t b) {
+        big.in.pad_pressed = big.in.pad_held = b;
+        big.draw(640, 360, clock += 16);
+        big.in.pad_pressed = big.in.pad_held = 0;
+    };
+    const auto minimap = [&] {
+        small.draw(158, 158, clock += 100);
+        return small.pix;
+    };
+    big.keys['W'] = 1;                                  // (the keyboard's help)
+    big.draw(640, 360, clock);
+    big.keys['W'] = 0;
+    press(VK_SPACE);
+    const auto none = big.pix, none_small = minimap();
+    check(!press(VK_DELETE) && pins().empty(), "nothing there to take away");
+    const trmap::Pin hers = {wx(1, 1), 0, wz(3), trmap::kPinAgain};
+    check(press('P') && pins() == Pins{hers} && big.pix != none, "P: one where she is, the middle of the map as it opens; there at once, though the game stands still");
+    const auto one_small = minimap();
+    check(one_small != none_small, "on the minimap too");
+    big.keys['P'] = 1;
+    check(!big.draw(640, 360, clock += 16) && pins() == Pins{hers}, "holding it does nothing more");
+    big.keys['P'] = 0;
+    for (const int kind : {1, 2, 3, 0}) {
+        const auto before = big.pix;
+        press('P');
+        check(pins().size() == 1 && pins()[0].kind == kind && big.pix != before, "again on it: the next symbol");
+    }
+
+    // Somewhere else: half a second to the east.
+    big.keys['D'] = 1;
+    big.in.dt = 0.1f;
+    for (int i = 0; i < 3; ++i) big.draw(640, 360, clock += 16);
+    big.keys['D'] = 0;
+    big.in.dt = 0.016f;
+    press(VK_RETURN);
+    check(pins().size() == 2 && pins()[1].x > wx(1, 1) + 3 * 1024 && pins()[1].z == wz(3) && pins()[1].y == 0, "a second one in the middle of the map, by Enter; where there is no floor, at her height");
+    button(0x4000);
+    check(pins()[1].kind == 1 && pins()[0] == hers, "X on the pad: the next symbol, of that one");
+    button(0x8000);
+    check(pins() == Pins{hers}, "Y: it is gone, the other is still there");
+
+    // On the lower storey, on the same place as hers.
+    press(VK_SPACE);
+    press(VK_NEXT);
+    press('P');
+    check(pins().size() == 2 && pins()[1].y == 2048 && pins()[1].x == hers.x && pins()[0] == hers, "looking at the lower storey: another one, at that height");
+    press(VK_DELETE);
+    check(pins() == Pins{hers}, "taken away: that one, not the one above");
+    press(VK_PRIOR);
+
+    // The switch.
+    press(VK_SPACE);
+    g_rows.at("pins").value = 0;
+    big.draw(640, 360, clock += 16);
+    press('P');
+    check(pins() == Pins{hers} && minimap() == none_small, "switched off: not to be seen nor changed");
+    g_rows.at("pins").value = 1;
+    big.draw(640, 360, clock += 16);
+    check(minimap() == one_small, "on again: there it is");
+
+    // Closing the map keeps them in the level's file; another level has its own.
+    ticks(2);
+    big.v.shown(big.v.user, 0);
+    ticks(2);
+    put<int32_t>(g_base, tomb::now->level_number, 19);
+    g_timer = 0;
+    ticks();
+    check(pins().empty(), "another level: none");
+    put<int32_t>(g_base, tomb::now->level_number, 18);
+    g_timer = 5000;
+    ticks();
+    check(pins() == Pins{hers}, "back in the first: from its file");
+    g_timer = 0;
+    ticks();
+    check(pins().empty(), "started again: none");
+
+    // No more than there is room for.
+    Pins many;
+    for (size_t i = 0; i < trmap::kMostPins; ++i) many.push_back({wx(1, 1) + 1024 * 40, 0, wz(3) + static_cast<int>(i), 0});
+    level::set_pins(many);
+    big.v.shown(big.v.user, 1);
+    press('P');
+    check(pins() == many, "one more than there can be is not put");
+    level::set_pins({});
+    big.v.shown(big.v.user, 0);
+    ticks(2);
+
+    // Round the minimap: those that want something are pointers on its rim, the others are not there.
+    trmap::MarkView v;
+    v.ox = v.oy = 50;
+    v.clip = 44.5;
+    v.ppu = 0.01;
+    v.icon = 6;
+    const auto drawn = [&](trmap::Pin p) {
+        std::vector<uint32_t> pix(100 * 100, 0);
+        trmap::paint_pins({p}, v, pix.data(), 100, 100);
+        int n = 0, out = 0;
+        for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 100; ++x)
+                if (pix[static_cast<size_t>(y) * 100 + x] >> 24 > 40) ++n, out += std::hypot(x + 0.5 - 50, y + 0.5 - 50) > 50;
+        check(!out, "nothing outside the minimap");
+        return n;
+    };
+    const int whole = drawn({0, 0, 0, trmap::kPinDone});
+    check(whole > 120 && drawn({3900, 0, 0, trmap::kPinDone}) == 0 && drawn({9000, 0, 9000, trmap::kPinNothing}) == 0, "one that is done with: only inside");
+    const int far_off = drawn({9000, 0, 0, trmap::kPinAgain});
+    check(far_off > 20 && far_off < whole * 2 / 3 && drawn({0, 0, 3500, trmap::kPinCareful}) > 20, "one to come back to: a pointer; also when only its head is outside");
+}
+
 // Behind what is shut. Rooms 0 and 1 with a door between; two holes in room 1's floor, room 2 four clicks below. Items: 0 a trapdoor
 // over both holes, 1 and 2 medipacks under them, 3 one under the floor beside them, 4 a lever just behind the door, 5 the door, 6 a
 // medipack in room 1, 7 nothing yet.
@@ -1736,11 +1887,35 @@ static void saves_tests() {
     ticks(3);
     check(count() == at_start, "and the map stays");
 
+    // The pins go with the saves too.
+    {
+        const auto pins = [] { return *level::now().pins; };
+        const std::vector<trmap::Pin> one = {{wx(0, 1), 0, wz(1), trmap::kPinCareful}}, other = {one[0], {wx(0, 5), 0, wz(3), trmap::kPinAgain}};
+        check(pins().empty(), "saves without pins: none");
+        level::set_pins(one);
+        ticks(2);
+        check(save(4) == 1 && pins() == one, "one put, and the game saved");
+        level::set_pins(other);
+        ticks(2);
+        check(save(5) == 1, "a second one, in another save");
+        load(4, 1);
+        check(pins() == one, "the first save: as they were in it");
+        level::set_pins({});
+        ticks(2);
+        load(4, 1);
+        check(pins() == one, "taken away and not saved: loading it brings it back");
+        load(5, 1);
+        check(pins() == other, "the second save has both");
+        load(0, 1);
+        check(pins().empty(), "one from before them has none");
+    }
+
     // Another game: empty, and it takes nothing from the first.
+    level::set_pins({{wx(0, 1), 0, wz(1), trmap::kPinDone}});
     g_timer = 0;
     start();
     ticks(50);
-    check(count() == at_start && !used(), "a new game: an empty map");
+    check(count() == at_start && !used() && level::now().pins->empty(), "a new game: an empty map, no pins");
     check(save(2) == 1, "saved in a slot of its own");
     load(1, 1);
     check(count() == walked && used(), "the first game's save still has its own");
@@ -1905,6 +2080,34 @@ static void real_level(const char* file, int number) {
     CHECK(small.draw(238, 238, 5000));
     write_png("minimap.png", small.pix, 238, 238);
     printf("the minimap: %.1f ms\n", small.ms);
+
+    // Pins of all kinds round her, and one that the middle of the map is on.
+    {
+        std::vector<trmap::Pin> pins;
+        for (int i = 0; i < 4; ++i) pins.push_back({p.x + (i * 3 - 4) * 1024, p.y, p.z + (i % 2 ? 3 : -2) * 1024, static_cast<uint8_t>(i)});
+        pins.push_back({p.x - 12 * 1024, p.y, p.z, trmap::kPinAgain});
+        pins.push_back({p.x + 12 * 1024, p.y, p.z, trmap::kPinCareful});
+        pins.push_back({p.x + 1024, p.y, p.z + 512, trmap::kPinAgain});
+        level::set_pins(pins);
+        Shown chart("map");
+        chart.v.shown(chart.v.user, 1);
+        chart.in.mouse_dx = -30;
+        chart.in.left_held = 1;
+        chart.in.wheel = 5;
+        CHECK(chart.draw(1280, 720, 7000));
+        write_png("pins.png", chart.pix, chart.w, chart.h);
+        chart.in.wheel = 0;
+        chart.in.mouse_dx = -12;
+        chart.in.mouse_dy = 20;
+        CHECK(chart.draw(1280, 720, 7016));
+        write_png("pin_chosen.png", chart.pix, chart.w, chart.h);
+        chart.in.mouse_dx = chart.in.mouse_dy = 0;
+        chart.in.wheel = -5;
+        chart.draw(1280, 720, 7032);
+        CHECK(small.draw(238, 238, 7100));
+        write_png("pins_minimap.png", small.pix, 238, 238);
+        level::set_pins({});
+    }
 
     // Each storey, from where she starts.
     {
@@ -2271,7 +2474,7 @@ static void texts(const std::wstring& folder) {
         text_language(l);
         const std::string dot = "   \xC2\xB7   ";
         const std::string keys = said("drag / W A S D: move") + dot + said("wheel / + -: zoom") + dot + said("right click / Space: Lara") +
-                                 dot + "M / " + said("Esc: close");
+                                 dot + said("P: pin") + dot + "M / " + said("Esc: close");
         const int w = text_width(keys.c_str(), FACE_TEXT, 768 * 19 / 1000), room = 1024 - 2 * 23;
         if (w > room) printf("%s: the help line is %d wide, not %d\n", l, w, room);
         CHECK(w <= room);
@@ -2317,6 +2520,7 @@ int main(int argc, char** argv) {
     climbs_tests();
     blocks_tests();
     off_tests();
+    pins_tests();
     shut_tests();
     return finish();
 }
