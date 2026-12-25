@@ -53,7 +53,8 @@ struct LevelFile {
             for (int k = 0; k < nx * nz; ++k) {
                 uint8_t* p = s.data() + static_cast<size_t>(k) * tomb::SECTOR_STRIDE;
                 put(p, tomb::SECTOR_FD_INDEX, get<uint16_t>());
-                put(p, tomb::SECTOR_BOX, get<uint16_t>());
+                const auto box = get<uint16_t>();   // (in TR3 together with what the floor is made of)
+                put(p, tomb::SECTOR_BOX, static_cast<uint16_t>(third ? box >> 4 & tomb::NO_BOX : box));
                 for (const uint32_t o : {tomb::SECTOR_PIT, tomb::SECTOR_FLOOR, tomb::SECTOR_SKY, tomb::SECTOR_CEILING}) put(p, o, get<uint8_t>());
             }
             put(r, tomb::ROOM_SECTORS, s.data());
@@ -107,7 +108,12 @@ struct LevelFile {
             const auto object = get<int16_t>(), in = get<int16_t>();
             const auto px = get<int32_t>(), py = get<int32_t>(), pz = get<int32_t>();
             const auto angle = get<int16_t>();
-            skip(second ? 6 : 4);
+            skip(second ? 4 : 2);
+            auto bits = get<uint16_t>();
+            // As the game starts it: not to be seen yet, or already on.
+            uint16_t status = bits & tomb::ITEM_BITS_ONCE ? tomb::ITEM_STATUS_MASK : 0;
+            bits &= static_cast<uint16_t>(~tomb::ITEM_BITS_ONCE);
+            if ((bits & tomb::ITEM_BITS_ALL) == tomb::ITEM_BITS_ALL) bits ^= tomb::ITEM_BITS_ALL | tomb::ITEM_BITS_REVERSED, status = tomb::ITEM_STATUS_ACTIVE;
             if (in < 0 || in >= room_count) return false;
             put(it, tomb::ITEM_OBJECT, object);
             put(it, tomb::ITEM_ROOM, in);
@@ -115,6 +121,8 @@ struct LevelFile {
             put(it, tomb::ITEM_POS_Y, py);
             put(it, tomb::ITEM_POS_Z, pz);
             put(it, tomb::ITEM_ROT_Y, angle);
+            put(it, tomb::ITEM_BITS, bits);
+            put(it, tomb::ITEM_FLAGS, status);
             uint8_t* r = rooms.data() + static_cast<size_t>(in) * tomb::ROOM_SIZE;
             int16_t first;
             memcpy(&first, r + tomb::ROOM_ITEM_LIST, 2);

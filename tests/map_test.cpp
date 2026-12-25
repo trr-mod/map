@@ -1193,6 +1193,7 @@ static void letters_tests() {
     put<uint16_t>(item(1), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_DONE);
     put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_DONE);
     put<uint16_t>(item(2), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_ACTIVE);
+    put<uint16_t>(item(0), tomb::ITEM_BITS, tomb::ITEM_BITS_ALL);
     ticks(10);
     check(first ? traps({53}) : traps({11, 21, 31, 53}), "what has fallen is no trap any more, the blade still is");
     put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_MASK);
@@ -1314,6 +1315,211 @@ static void storeys_tests() {
     big.keys[VK_SPACE] = 3;
     big.draw(640, 360, 2144);
     check(big.pix == mine, "opened again: hers");
+}
+
+// Walls to climb and bars, in room 2 (dry), whose sector (2, 3) is open to room 1 above: north of it there is a wall, west of it a floor.
+static void climbs_tests() {
+    const bool first = tomb::now == &tomb::TR1, third = tomb::now == &tomb::TR3;
+    check((g_rows.count("climbs") == 0) == first, "a switch for the walls to climb, but in I");
+    build_level();
+    for (const int r : {1, 3}) put<uint16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_FLAGS, 0);
+    set_sector(2, 2, 4, trmap::kWall, trmap::kWall);
+    // [20] north and west, and (last) the bars of III
+    g_fd[20] = 0x0006 | (trmap::kClimbNorth | trmap::kClimbWest) << 8;
+    g_fd[21] = 0x8013;
+    put<uint16_t>(sector(2, 2, 3), tomb::SECTOR_FD_INDEX, 20);
+    static std::vector<uint8_t> items;
+    items.assign(8 * tomb::ITEM_STRIDE, 0);
+    for (int r = 0; r < 4; ++r) put<int16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, -1);
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->level_number, 14);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    stand(2, wx(2, 1), 2048, wz(3));
+    ticks();
+    trmap::Level L = view();
+    const int k = 3 + 2 * 7, bars = third ? trmap::kClimbBars : 0, north = first ? 0 : trmap::kClimbNorth, west = first ? 0 : trmap::kClimbWest;
+    check(trmap::climb_at(L, 2, k) == north + bars, "the wall to the north, not the open side; the bars in III");
+    check(trmap::climb_at(L, 1, k) == north + bars, "from the room above: the ladder ends at its hole");
+    check(trmap::climb_at(L, 2, 3 + 1 * 7) == 0 && trmap::climb_at(L, 1, 3 + 1 * 7) == 0, "nothing on the floors beside it");
+    const uint32_t key = 1u << trmap::kKeyClimb | 1u << trmap::kKeyBars;
+    check((trmap::floors_seen(L) & key) == (first ? 0 : third ? key : 1u << trmap::kKeyClimb), "in the key");
+    {
+        trmap::Level Q = L;
+        Q.rooms[1].door[3 + 1 * 7] = 0;                 // (west of the hole an opening to room 0, whose floor is four clicks up)
+        Q.rooms[0].floor[3 + 6 * 7] = Q.rooms[0].ceil[3 + 6 * 7] = 0;
+        Q.rooms[0].shape[3 + 6 * 7] = -1;
+
+        check(trmap::climb_at(Q, 1, k) == north + bars, "an opening on the level: no wall there");
+        Q.rooms[0].floor[3 + 6 * 7] = -4;
+        check(trmap::climb_at(Q, 1, k) == north + west + bars, "a step behind an opening: one more to climb");
+        Q.rooms[1].ceil[k] = 5;
+        check(trmap::climb_at(Q, 1, k) == north + west, "no room to hang from the bars");
+    }
+    Shown big("map");
+    big.v.shown(big.v.user, 1);
+    const auto green = [&] {                            // (she is in the middle; a block is 11 pixels)
+        big.draw(1280, 720, 5000);
+        int n = 0;
+        for (int y = 360 - 6; y < 360 + 6; ++y)
+            for (int x = 640 + 6; x < 640 + 17; ++x) {
+                const uint32_t c = big.pix[static_cast<size_t>(y) * 1280 + x];
+                n += static_cast<int>(c >> 8 & 0xFF) > static_cast<int>(c >> 16 & 0xFF) + 60 && static_cast<int>(c >> 8 & 0xFF) > static_cast<int>(c & 0xFF) + 60;
+            }
+        return n;
+    };
+    const int with = green();
+    check(first ? with == 0 : with > (third ? 25 : 12), "rungs and bars in the picture");
+    if (!first) {
+        g_rows.at("climbs").value = 0;
+        check(green() == 0, "without them");
+        g_rows.at("climbs").value = 1;
+    }
+    big.v.shown(big.v.user, 0);
+}
+
+// Blocks, in room 0. Items: 0 one that she pushes, 1 one as high as the room, 2 the same behind the wall.
+static void blocks_tests() {
+    check(g_rows.at("pushable").value == 1, "the blocks are on from the start");
+    build_level();
+    static std::vector<uint8_t> items;
+    items.assign(8 * tomb::ITEM_STRIDE, 0);
+    const auto item = [&](int i) { return items.data() + static_cast<size_t>(i) * tomb::ITEM_STRIDE; };
+    const auto lay = [&](int i, int xi, int zi, int next) {
+        put<int16_t>(item(i), tomb::ITEM_OBJECT, static_cast<int16_t>(first_of(trmap::kMarkBlock) + i));
+        put<int16_t>(item(i), tomb::ITEM_ROOM, 0);
+        put<int32_t>(item(i), tomb::ITEM_POS_X, wx(0, xi));
+        put<int32_t>(item(i), tomb::ITEM_POS_Z, wz(zi));
+        put<int16_t>(item(i), tomb::ITEM_NEXT_ITEM, static_cast<int16_t>(next));
+    };
+    const auto mark = [&](int i) {
+        for (const trmap::Mark& m : view().marks)
+            if (m.item == i) return m;
+        return trmap::Mark();
+    };
+    lay(0, 3, 3, 1);
+    lay(1, 1, 5, 2);
+    lay(2, 5, 1, -1);
+    set_sector(0, 3, 3, -4, -16);
+    set_sector(0, 1, 5, trmap::kWall, -4);
+    set_sector(0, 5, 1, trmap::kWall, -4);
+    for (int r = 0; r < 4; ++r) put<int16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(r == 0 ? 0 : -1));
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->level_number, 15);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    stand(0, wx(0, 3), 0, wz(1));
+    ticks(12);
+    check(mark(0).kind == trmap::kMarkBlock && trmap::mark_shown(mark(0)) && !trmap::mark_urgent(mark(0)), "a block she sees");
+    check(mark(1).item == 1 && !mark(1).found && mark(2).item == 2 && !mark(2).found, "those she does not");
+    stand(0, wx(0, 2), 0, wz(4));
+    ticks(12);
+    check(mark(1).found && !mark(2).found, "one that is a wall: from the floor beside it, but not through a wall");
+    {
+        trmap::Level Q = view();
+        const std::vector<uint8_t> file = trmap::save_seen(Q);
+        trmap::clear_seen(Q);
+        check(trmap::load_seen(Q, file.data(), file.size()), "saved and read back");
+        int found = 0;
+        for (const trmap::Mark& m : Q.marks) found += m.found;
+        check(found == 2, "with the blocks she has seen");
+    }
+    // The picture: stone where it is.
+    Shown big("map");
+    big.v.shown(big.v.user, 1);
+    const auto stone = [&](int xi, int zi) {            // (a point between the arrowheads; she is in the middle)
+        const uint32_t c = big.pix[static_cast<size_t>(360 - (zi - 4) * 11.25 + 3) * 1280 + static_cast<size_t>(640 + (xi - 2) * 11.25 + 3)];
+        return static_cast<int>(c & 0xFF) > static_cast<int>(c >> 16 & 0xFF) + 15 && static_cast<int>(c >> 16 & 0xFF) > 120;
+    };
+    big.draw(1280, 720, 1000);
+    check(stone(3, 3) && stone(1, 5) && !stone(3, 4) && !stone(5, 1), "drawn where they stand");
+    g_rows.at("pushable").value = 0;
+    check(big.draw(1280, 720, 1016) && !stone(3, 3) && !stone(1, 5), "without them");
+    g_rows.at("pushable").value = 1;
+
+    // She pushes it to the north: it moves, then the floor is a block higher there.
+    put<uint16_t>(item(0), tomb::ITEM_FLAGS, tomb::ITEM_STATUS_ACTIVE);
+    set_sector(0, 3, 3, 0, -16);
+    put<int32_t>(item(0), tomb::ITEM_POS_Z, wz(3) + 30);
+    ticks(12);
+    check(mark(0).z == wz(3) + 30 && mark(0).used && view().rooms[0].floor[3 + 3 * 7] == 0, "it moves: the map with it, the floor is free");
+    put<int32_t>(item(0), tomb::ITEM_POS_Z, wz(4));
+    ticks(10);
+    put<uint16_t>(item(0), tomb::ITEM_FLAGS, 0);
+    set_sector(0, 3, 4, -4, -16);
+    ticks(12);
+    check(mark(0).z == wz(4) && !mark(0).used && mark(0).found && view().rooms[0].floor[4 + 3 * 7] == -4, "at its new place, at once");
+    big.draw(1280, 720, 1032);
+    check(!stone(3, 3) && stone(3, 4), "in the picture too");
+    const unsigned version = level::now().version;
+    ticks(30);
+    check(level::now().version == version, "it stands: nothing to draw");
+    put<int16_t>(g_rooms, tomb::ROOM_ITEM_LIST, 1);
+    ticks(12);
+    check(mark(0).item == -1 && mark(1).found, "one that the level takes away is gone");
+    big.v.shown(big.v.user, 0);
+}
+
+// Traps that have been switched off have no T. In room 0, a trap at (5, 3).
+static void off_tests() {
+    build_level();
+    static std::vector<uint8_t> items;
+    items.assign(8 * tomb::ITEM_STRIDE, 0);
+    const auto trap = [](int sort) {
+        for (const tomb::Trap& t : tomb::now->traps)
+            if (t.count && t.sort == sort) return t.first;
+        return int16_t(-1);
+    };
+    put<int16_t>(items.data(), tomb::ITEM_NEXT_ITEM, -1);
+    put<int32_t>(items.data(), tomb::ITEM_POS_X, wx(0, 5));
+    put<int32_t>(items.data(), tomb::ITEM_POS_Z, wz(3));
+    for (int r = 0; r < 4; ++r) put<int16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_ITEM_LIST, static_cast<int16_t>(r == 0 ? 0 : -1));
+    game_memory(g_rooms, 4, g_fd, items.data());
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    stand(0, wx(0, 5), 0, wz(2));
+    // A level where that is the trap, and a floor with a trigger that works on it (the item a switch is about comes before).
+    int number = 16;
+    enum { kTrigger = 0, kSwitch = 2, kAnti = 9 };
+    const auto level = [&](int sort, int type, bool once) {
+        put<int16_t>(items.data(), tomb::ITEM_OBJECT, trap(sort));
+        uint16_t* p = &g_fd[24];
+        *p++ = static_cast<uint16_t>(0x8004 | type << 8);
+        *p++ = static_cast<uint16_t>(0x3E00 | (once ? 0x100 : 0));
+        if (type == kSwitch) *p++ = 5;
+        *p++ = 0x8000;
+        put<uint16_t>(sector(0, 1, 1), tomb::SECTOR_FD_INDEX, 24);
+        put<int32_t>(g_base, tomb::now->level_number, number ^= 1);
+        g_timer = 0;
+        ticks();
+    };
+    const auto here = [&](int bits, int timer, int status) {
+        put<uint16_t>(items.data(), tomb::ITEM_BITS, static_cast<uint16_t>(bits));
+        put<int16_t>(items.data(), tomb::ITEM_TIMER, static_cast<int16_t>(timer));
+        put<uint16_t>(items.data(), tomb::ITEM_FLAGS, static_cast<uint16_t>(status));
+        ticks(11);
+        return view().traps.size() == 1;
+    };
+    level(tomb::kTrapFixed, kSwitch, false);
+    check(here(0, 0, 0), "a trap that waits for her");
+    check(here(0x3E00, 0, 2), "it is on");
+    check(!here(0, 0, 2) && !here(0x0600, 0, 2) && !here(0, 0, 4), "a lever has switched it off");
+    check(here(0x3E00, 0, 2), "on again");
+    check(here(0x3E00, 60, 2) && here(0x3E00, -1, 2), "on for a while: then it waits for her again");
+    check(here(0x3F00, 0, 2), "on for good");
+    check(here(0x4000, 0, 2), "on as the level begins");
+    check(!here(0x7E00, 0, 2) && !here(0x7E00, 90, 2), "that one switched off, for good or for a while");
+    check(here(0x7E00, -1, 2), "the while is over");
+    level(tomb::kTrapFixed, kAnti, false);
+    check(here(0x3E00, 0, 2) && here(0, 0, 2), "off because she has walked away: it will be on when she comes back");
+    level(tomb::kTrapFixed, kAnti, true);
+    check(here(0x3E00, 0, 2) && !here(0, 0, 2), "off once and for all");
+    level(tomb::kTrapFixed, kTrigger, false);
+    check(here(0, 0, 0) && here(0x3E00, 0, 2), "only a trigger that switches it on");
+    if (tomb::now == &tomb::TR1) return;
+    level(tomb::kTrapFan, kTrigger, false);
+    check(here(0, 0, 0) && here(0x3E00, 0, 2) && !here(0x3F00, 0, 2), "a fan: a trigger that works only once stops it");
+    level(tomb::kTrapAlways, kSwitch, false);
+    check(here(0x3E00, 0, 2) && here(0, 0, 2), "one that nothing switches off");
 }
 
 // Behind what is shut. Rooms 0 and 1 with a door between; two holes in room 1's floor, room 2 four clicks below. Items: 0 a trapdoor
@@ -1599,6 +1805,37 @@ static void write_png(const char* name, const std::vector<uint32_t>& pix, int w,
     CHECK(b.Save(std::wstring(name, name + strlen(name)).c_str(), &png, nullptr) == Ok);
 }
 
+// The items of a level that are blocks and are there from its beginning.
+static std::vector<uint8_t*> blocks_of(LevelFile& p) {
+    std::vector<uint8_t*> found;
+    for (int n = 0; n < p.item_count; ++n) {
+        uint8_t* it = p.items.data() + static_cast<size_t>(n) * tomb::ITEM_STRIDE;
+        int16_t object;
+        uint16_t status;
+        memcpy(&object, it + tomb::ITEM_OBJECT, 2);
+        memcpy(&status, it + tomb::ITEM_FLAGS, 2);
+        if (trmap::mark_kind(object, nullptr) == trmap::kMarkBlock && status != tomb::ITEM_STATUS_MASK) found.push_back(it);
+    }
+    return found;
+}
+// Puts the floor on top of the blocks, as the game does when a level begins.
+static void raise_blocks(LevelFile& p) {
+    trmap::Level L;
+    CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &L));
+    for (const uint8_t* it : blocks_of(p)) {
+        int32_t at[3];
+        int16_t in;
+        memcpy(at, it + tomb::ITEM_POS_X, sizeof at);
+        memcpy(&in, it + tomb::ITEM_ROOM, 2);
+        int r = in, k = 0;
+        CHECK(trmap::locate(L, at[0], at[1] - 1, at[2], &r, &k));
+        uint8_t* s = p.sectors[r].data() + static_cast<size_t>(k) * tomb::SECTOR_STRIDE;
+        int8_t& floor = reinterpret_cast<int8_t&>(s[tomb::SECTOR_FLOOR]);
+        floor = static_cast<int8_t>(floor - 4);
+        if (floor == static_cast<int8_t>(s[tomb::SECTOR_CEILING]) && s[tomb::SECTOR_SKY] == trmap::kNoRoom) floor = trmap::kWall;
+    }
+}
+
 static void real_level(const char* file, int number) {
     Gdiplus::GdiplusStartupInput in;
     ULONG_PTR token;
@@ -1606,6 +1843,7 @@ static void real_level(const char* file, int number) {
     LevelFile p;
     CHECK(p.load(file));
     if (p.room < 0) return;
+    raise_blocks(p);
     game_memory(p.rooms.data(), p.room_count, p.floor_data.data(), p.items.data());
     current_memory(p.cameras.data(), p.boxes.data(), p.overlaps.data(), p.zones.data(), p.box_count);
     put<int32_t>(g_base, tomb::now->level_number, number);
@@ -1692,15 +1930,23 @@ static void real_level(const char* file, int number) {
     const trmap::Level now = view();
     g_rows.at("secrets").value = 1;
     // (3, 4: two blocks from a trap, where a current is)
-    static const char* const kNames[] = {"", "deadly", "spikes", "trap", "current", "bridge"};
+    static const char* const kNames[] = {"", "deadly", "spikes", "trap", "current", "bridge", "climb", "bars", "block"};
+    const auto stands = [&](size_t r, int k) {          // (a block, on one of the four sides)
+        const trmap::Room& R = now.rooms[r];
+        const int x = R.x + k / R.nz * 1024 + 512, z = R.z + k % R.nz * 1024 + 512;
+        return std::any_of(now.marks.begin(), now.marks.end(), [&](const trmap::Mark& m) {
+            return m.kind == trmap::kMarkBlock && m.room == static_cast<int>(r) && std::abs(m.x - x) + std::abs(m.z - z) == 1024;
+        });
+    };
     const auto bridged = [&](size_t r, int k) {
         return std::any_of(now.decks.begin(), now.decks.end(), [&](const trmap::Deck& d) { return d.room == static_cast<int>(r) && d.idx == k; });
     };
-    for (const int danger : {1, 2, 3, 4, 5})
+    for (const int danger : {1, 2, 3, 4, 5, 6, 7, 8})
         for (size_t r = 0, done = 0; r < now.rooms.size() && !done; ++r) {
             const trmap::Room& R = now.rooms[r];
             for (int k = 0; k < R.sectors() && !R.twin && !done; ++k) {
-                if (!(danger == 3 ? R.trap[k] != 0 : danger == 4 ? R.flow[k] >= 0 : danger == 5 ? bridged(r, k) : R.danger[k] == danger) || R.floor[k] == trmap::kWall || !R.seen[k]) continue;
+                if (!(danger == 3 ? R.trap[k] != 0 : danger == 4 ? R.flow[k] >= 0 : danger == 5 ? bridged(r, k) : danger == 8 ? stands(r, k) :
+                      danger > 5 ? (trmap::climb_at(now, static_cast<int>(r), k) & (danger == 6 ? trmap::kClimbWalls : trmap::kClimbBars)) != 0 : R.danger[k] == danger) || R.floor[k] == trmap::kWall || !R.seen[k]) continue;
                 done = 1;
                 int on = trmap::floor_y(R, k, 512, 512);
                 for (const trmap::Deck& d : now.decks)          // (on the bridge, not under it)
@@ -1829,6 +2075,79 @@ static int bridges_beside(const trmap::Level& all, const char* name) {
     return static_cast<int>(all.decks.size());
 }
 
+// What can be climbed in a level: what the mod says of the lowest floors, and what the game finds in the floor data when she is there (it keeps
+// where that begins).
+static void climbs_beside(const LevelFile& p, const trmap::Level& all, const char* name, int* walls, int* bars) {
+    const uint32_t found = tomb::now == &tomb::TR2 ? 0x434EC0 : tomb::now == &tomb::TR3 ? 0x496C10 : 0;
+    const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
+    int asked = 0, other = 0, shown = 0, hung = 0;
+    for (size_t r = 0; r < all.rooms.size(); ++r) {
+        const trmap::Room& R = all.rooms[r];
+        for (int k = 0; k < R.sectors(); ++k) {
+            if (R.floor[k] == trmap::kWall || R.door[k] >= 0) continue;
+            const uint8_t climb = R.twin ? 0 : trmap::climb_at(all, static_cast<int>(r), k);
+            shown += std::popcount(static_cast<unsigned>(climb & trmap::kClimbWalls));
+            hung += (climb & trmap::kClimbBars) != 0;
+            if (!found || R.pit[k] != trmap::kNoRoom) continue;
+            const int x = R.x + k / R.nz * 1024 + 512, z = R.z + k % R.nz * 1024 + 512;
+            get_height(p.sectors[r].data() + static_cast<size_t>(k) * tomb::SECTOR_STRIDE, x, R.floor[k] * 256, z);
+            const uint16_t* d;
+            memcpy(&d, g_base + found, sizeof d);
+            int its = 0;
+            for (int guard = 0; d && guard < 8; ++guard, ++d) {
+                const int kind = *d & 0x1F;
+                if (kind == 4) break;
+                if (kind == 6) its |= *d >> 8 & 15;
+                if (kind == 19) its |= trmap::kClimbBars;
+                if (*d & 0x8000) break;
+            }
+            ++asked;
+            other += its != R.climb[k];
+        }
+    }
+    if (shown || hung) printf("%s: %d walls to climb, %d floors under bars\n", name, shown, hung);
+    if (other) printf("%s: %d of %d floors are other than the game's\n", name, other, asked);
+    CHECK(!other);
+    *walls += shown;
+    *bars += hung;
+}
+
+// The blocks of a level, once the game itself has put the floor on top of them: each is found, also where it is as high as the room.
+static int blocks_beside(LevelFile& p, trmap::Level all, const char* name) {
+    static const uint32_t kRaise[3] = {0x31C00, 0x5EB90, 0x925C0}, kBoxes = 0x4C0D20;     // (the latter: III's)
+    const int game = tomb::now == &tomb::TR1 ? 0 : tomb::now == &tomb::TR2 ? 1 : 2;
+    put(g_base, tomb::now->boxes ? tomb::now->boxes : kBoxes, p.boxes.data());
+    const std::vector<uint8_t*> blocks = blocks_of(p);
+    for (uint8_t* it : blocks) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[game])(it, -1024);
+    CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &all));
+    for (trmap::Mark& m : all.marks) m.found = false;
+    trmap::find_marks(all, 0);
+    int n = 0, walls = 0, behind = 0, lost = 0;
+    for (const trmap::Mark& m : all.marks) {
+        if (m.kind != trmap::kMarkBlock) continue;
+        const trmap::Room& R = all.rooms[m.room];
+        ++n;
+        walls += R.floor[(m.z - R.z) / 1024 + (m.x - R.x) / 1024 * R.nz] == trmap::kWall;
+        if (m.found) continue;
+        // Other blocks are all round it: once they are out of the way it must be found.
+        ++behind;
+        trmap::Level Q = all;
+        const auto move = [&](int by) {
+            for (uint8_t* it : blocks)
+                if (it != p.items.data() + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[game])(it, by);
+        };
+        move(1024);
+        CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &Q));
+        trmap::find_marks(Q, 0);
+        move(-1024);
+        for (const trmap::Mark& a : Q.marks)
+            if (a.item == m.item && a.kind == trmap::kMarkBlock && !a.found) ++lost, printf("  block %d in room %d is never found\n", m.item, m.room);
+    }
+    if (n) printf("%s: %d blocks, %d as high as the room, %d behind others, %d never found\n", name, n, walls, behind, lost);
+    CHECK(!lost && behind <= 1);
+    return n;
+}
+
 // The game's own GetFloor and GetHeight, from a copy of its DLL that is not started, beside what the mod makes of the same
 // places: the shapes of rooms, sectors and floor data are the ones in src/games.h.
 static void floors(const char* dll, int count, char** files) {
@@ -1842,7 +2161,7 @@ static void floors(const char* dll, int count, char** files) {
     const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
     uint32_t seed = 1;
     const auto random = [&](int n) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 8) % n; };
-    int all_vehicles = 0, all_secrets = 0, all_flows = 0, all_traps = 0, all_decks = 0;
+    int all_vehicles = 0, all_secrets = 0, all_flows = 0, all_traps = 0, all_decks = 0, all_walls = 0, all_bars = 0, all_blocks = 0;
     for (int i = 0; i < count; ++i) {
         LevelFile p;
         trmap::Level L;
@@ -1926,7 +2245,11 @@ static void floors(const char* dll, int count, char** files) {
         }
         printf("%s: %d places, %d in another room, %d elsewhere, %d of another height\n", strrchr(files[i], '\\') + 1, asked, moved, elsewhere, other_height);
         CHECK(asked > 1000 && moved > 100 && !elsewhere && !other_height);
+        climbs_beside(p, all, strrchr(files[i], '\\') + 1, &all_walls, &all_bars);
+        all_blocks += blocks_beside(p, all, strrchr(files[i], '\\') + 1);
     }
+    printf("%d walls to climb, %d floors under bars, %d blocks in all\n", all_walls, all_bars, all_blocks);
+    CHECK((all_walls > 100) == (tomb::now != &tomb::TR1) && (all_bars > 100) == (tomb::now == &tomb::TR3) && all_blocks > 30);
     CHECK((all_vehicles > 0) == (tomb::now->vehicle != 0));
     printf("%d floors with a current, %d with a trap in all\n", all_flows, all_traps);
     CHECK(all_flows > 100 && all_traps > 50 && all_decks > 20);
@@ -1991,6 +2314,9 @@ int main(int argc, char** argv) {
     dangers_tests();
     letters_tests();
     storeys_tests();
+    climbs_tests();
+    blocks_tests();
+    off_tests();
     shut_tests();
     return finish();
 }

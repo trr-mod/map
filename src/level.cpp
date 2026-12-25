@@ -123,7 +123,7 @@ bool update_marks(trmap::Level& l) {
     if (!items) return false;
     bool changed = false;
     for (trmap::Mark& m : l.marks) {
-        if (m.kind == trmap::kMarkItem || m.kind == trmap::kMarkVehicle) continue;     // (read_items)
+        if (trmap::loose(m)) continue;     // (read_items)
         const uint8_t* it = items + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE;
         const auto object = rd<int16_t>(it, tomb::ITEM_OBJECT), state = rd<int16_t>(it, tomb::ITEM_STATE);
         const int status = rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK;
@@ -157,7 +157,7 @@ bool update_marks(trmap::Level& l) {
     return changed;
 }
 
-// The secrets, what kills, the currents.
+// The secrets, what kills, the currents, what can be climbed.
 void read_floors(trmap::Level& l, const uint8_t* rooms, int count, const uint16_t* floor_data, int flip) {
     trmap::Currents c;
     c.cameras = game<const uint8_t*>(tomb::now->cameras);
@@ -171,7 +171,7 @@ void read_floors(trmap::Level& l, const uint8_t* rooms, int count, const uint16_
     trmap::read_floors(rooms, count, floor_data, game<const uint8_t*>(tomb::now->items), c, &l);
 }
 
-// What lies about, the vehicles, the traps. True when something that is drawn has changed.
+// What lies about, the vehicles, the blocks, the traps. True when something that is drawn has changed.
 bool read_items(trmap::Level& l) {
     return trmap::read_items(game<const uint8_t*>(tomb::now->rooms), game<int16_t>(tomb::now->room_count), game<const uint8_t*>(tomb::now->items), &l,
                              tomb::now->vehicle ? game<int16_t>(tomb::now->vehicle) : -1);
@@ -342,7 +342,10 @@ void tick(int radius) {
             g_refresh_ticks = kRefreshTicks;     // (a door that has just shut is a wall from the next tick on)
         }
         if (!g_level.rooms.empty()) {
-            changed |= read_items(g_level);
+            if (read_items(g_level)) {
+                changed = true;
+                g_refresh_ticks = kRefreshTicks;     // (a block has been pushed: the floor is higher where it is now)
+            }
             // An enemy has dropped something, his snowmobile is hers now, a trapdoor has opened.
             if (trmap::find_marks(g_level, static_cast<uint32_t>(GetTickCount64()) | 1u)) g_dirty = changed = true;
         }

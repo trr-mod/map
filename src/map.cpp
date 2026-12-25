@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.12", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.13", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 
@@ -23,14 +23,16 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586 / 65536;
 
-trml::Value map_key, reveal, marks_on, items_on, secrets_on, vehicles_on, dangers_on, letters_on, mini_on, corner, mini_size, mini_blocks, turns;
+trml::Value map_key, reveal, marks_on, items_on, blocks_on, climbs_on, secrets_on, vehicles_on, dangers_on, letters_on, mini_on, corner, mini_size, mini_blocks, turns;
 std::wstring game_text;                  // the game's folder of texts
 
 trmap::Show show_now() {
     return {static_cast<bool>(marks_on), static_cast<bool>(items_on), static_cast<bool>(secrets_on), static_cast<bool>(vehicles_on), static_cast<bool>(dangers_on),
-            static_cast<bool>(letters_on)};
+            static_cast<bool>(letters_on), static_cast<bool>(blocks_on), static_cast<bool>(climbs_on)};
 }
-double as_number(const trmap::Show& s) { return s.marks + s.items * 2 + s.secrets * 4 + s.vehicles * 8 + s.dangers * 16 + s.letters * 32; }
+double as_number(const trmap::Show& s) {
+    return s.marks + s.items * 2 + s.secrets * 4 + s.vehicles * 8 + s.dangers * 16 + s.letters * 32 + s.blocks * 64 + s.climbs * 128;
+}
 
 // Has what is drawn from these numbers changed?
 struct Signature {
@@ -104,6 +106,7 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
         {"Keyhole: used", kMarkKeyhole, 0, false, true},
         {"Slot: used", kMarkPuzzle, 0, false, true},
         {"Lever: pulled", kMarkLever, 0, false, true},
+        {"Pushable blocks", kMarkBlock, 0, false, false},
         {"Vehicle", kMarkVehicle, 0, false, false},
         {"Key to pick up", kMarkItem, kItemKey, false, false},
         {"Piece to pick up", kMarkItem, kItemPiece, false, false},
@@ -116,6 +119,8 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
         {"Deadly floor", kMarkFloor, kDeadly, false, false},
         {"Spikes", kMarkFloor, kSpikes, false, false},
         {"Trap", kMarkFloor, kKeyTrap, false, false},
+        {"Walls to climb", kMarkFloor, kKeyClimb, false, false},
+        {"Ceiling with bars", kMarkFloor, kKeyBars, false, false},
         {"Slope: she slides", kMarkFloor, kKeySlide, false, false},
         {"Water: she wades", kMarkFloor, kKeyWade, false, false},
         {"Water: she swims", kMarkFloor, kKeySwim, false, false},
@@ -126,6 +131,7 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
     uint32_t dangers = (show.dangers ? dangers_seen(level) : 0) | floors_seen(level);
     if (!show.letters) dangers &= ~(1u << kKeyFlow | 1u << kKeyTrap);
     if (!show.dangers) dangers &= ~(1u << kKeyTrap);
+    if (!show.climbs) dangers &= ~(1u << kKeyClimb | 1u << kKeyBars);
     for (size_t i = 0; i < std::size(k); ++i)
         if (k[i].kind == kMarkFloor)
             count[i] = k[i].lock ? static_cast<int>(dangers >> k[i].lock & 1) : std::popcount(seen);
@@ -140,8 +146,8 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
                 break;
             }
     }
-    const int step = std::max(20, p.h * 30 / 1000), px = std::max(11, p.h * 19 / 1000);
-    const double s = step * 0.30;
+    int step = std::max(20, p.h * 30 / 1000);
+    const int px = std::max(11, p.h * 19 / 1000);
     // On a darker ground: it often lies over light floors.
     const auto text = [&](size_t i) { return std::string(tr(k[i].name)) + (k[i].kind == kMarkFloor && k[i].lock ? "" : "  " + std::to_string(count[i])); };
     int lines = 0, wide = 0;
@@ -149,6 +155,9 @@ void paint_legend(const Picture& p, const Look& style, const trmap::Level& level
         if (count[i]) ++lines, wide = std::max(wide, style.width(text(i), px));
     if (!lines) return;
     int y = p.h - margin - step * 2;
+    // (a long one is closer together, so that it ends below the title)
+    if (const int room = y - margin - p.h * 95 / 1000; lines > 1 && step * (lines - 1) > room) step = std::max(px, room / (lines - 1));
+    const double s = step * 0.30;
     const int pad = step / 3, right = std::min(p.w, static_cast<int>(margin + s * 4.2) + wide + pad), top = y - step * (lines - 1) - step / 2 - pad;
     const uint32_t ground = style.c.bottom;
     const int bottom = std::min(p.h, y + step / 2 + pad);
@@ -235,6 +244,7 @@ bool map_draw(const TrmlFrame& f) {
     v.secrets = show.secrets;
     v.dangers = show.dangers;
     v.letters = show.letters;
+    v.climbs = show.climbs;
     v.bg = style.c.bottom;
     trmap::paint(*now.level, v, f.pixels);
 
@@ -317,6 +327,7 @@ bool mini_draw(const TrmlFrame& f) {
     v.secrets = show.secrets;
     v.dangers = show.dangers;
     v.letters = show.letters;
+    v.climbs = show.climbs;
     v.turn = up;
     v.bg = style.c.bottom;
     v.bg_alpha = 0.62f;
@@ -374,6 +385,12 @@ bool mod_init(trml::Mod& mod) {
 
     items_on = mod.toggle("items", "Items", true,
                           {.desc = "Keys, medipacks, weapons and the like that she has seen and not picked up yet."});
+    blocks_on = mod.toggle("pushable", "Pushable blocks", true,
+                           {.desc = "The blocks she can push and pull, where they are now, once she has seen them."});
+    if (tomb::now->bit != TRML_GAME_TR1)
+        climbs_on = mod.toggle("climbs", "Walls to climb", true,
+                               {.desc = tomb::now->bit == TRML_GAME_TR3 ? "Rungs along the walls she can climb, and the bars on the ceilings she can swing from."
+                                                                        : "Rungs along the walls she can climb."});
     dangers_on = mod.toggle("dangers", "Dangers", true,
                             {.desc = "Floors that kill her, in red, and spikes, in purple, once she has seen them."});
     secrets_on = mod.toggle("secrets", "Secrets", false,        // (seen from afar, it would give them away)

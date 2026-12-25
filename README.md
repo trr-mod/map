@@ -2,7 +2,7 @@
 
 Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
 
-Versione 1.12.
+Versione 1.13.
 
 ## Giochi
 
@@ -55,6 +55,9 @@ La mappa si apre al piano di Lara. Se in ciò che ha visto ci sono altri piani, 
 primo sopra il suo, -1 il primo sotto. Il piano scelto è a colori pieni e gli altri quasi spariscono. Tornando a Lara, o riaprendo
 la mappa, si torna al suo. La minimappa resta sempre al piano di Lara.
 
+Le pareti che Lara può scalare (nel II e nel III) hanno una fila di pioli verdi sul loro lato, vista dal pavimento o da un piano più in
+alto. Dove nel III può appendersi al soffitto, la casella è attraversata da sbarre verdi. Si spengono con "Pareti da scalare".
+
 Un ponte si vede quando Lara è alla sua altezza o più in alto; da sotto si vede ciò che c'è sotto. Il ponte levatoio del II compare quando
 è abbassato.
 
@@ -67,6 +70,9 @@ I veicoli hanno un volante come simbolo: motoslitta e motoscafo nel II; kayak, m
 resta dove Lara lascia il veicolo e sparisce mentre lo guida. La motoslitta di un nemico compare quando lui è morto. Si spengono con
 "Veicoli" (che nel I non c'è).
 
+I blocchi da spingere sono quadrati di pietra con quattro frecce. Se Lara ne sposta uno, la mappa lo segue. Si spengono con
+"Blocchi da spingere".
+
 I segreti si vedono dopo che Lara ha visto il posto. Nel II sono i draghi, con una stella dorata che sparisce quando li raccoglie. Nel I
 e nel III sono caselle del pavimento, dorate e con una S al centro finché il segreto è da trovare: quando è preso tornano caselle comuni.
 Siccome possono svelare un segreto prima che lo trovi, in partenza sono spenti: si accendono con "Segreti".
@@ -76,8 +82,9 @@ che la uccidono se ci cade sopra, sono viola. Si spengono con "Pericoli".
 
 La T segna i puntoni e le altre trappole fisse: lame, lanciadardi, porte che si chiudono di colpo, ventole, seghe, trampolini, pavimenti e
 soffitti che crollano, ghiaccioli, campi elettrici, mine. È sul pavimento sotto la trappola; quella dei rulli chiodati copre tutto il loro
-percorso. Sparisce quando la trappola è consumata, per esempio un pavimento già crollato; resta se è solo spenta. Massi, muri chiodati che
-avanzano e altre cose che si spostano non ce l'hanno. Anche la T si spegne con "Pericoli".
+percorso. Sparisce quando la trappola è consumata, per esempio un pavimento già crollato, o quando una leva o altro la spegne; se si
+riaccende, torna. Resta sulle trappole che scattano all'arrivo di Lara e su quelle che si fermano solo mentre lei è lontana. Massi, muri
+chiodati che avanzano e altre cose che si spostano non ce l'hanno. Anche la T si spegne con "Pericoli".
 
 Le botole sono una cornice chiara finché sono chiuse, e allora ci si cammina sopra come su ogni pavimento, verde quando sono aperte. Il
 simbolo in mezzo dice che cosa le apre.

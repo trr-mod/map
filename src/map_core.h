@@ -21,7 +21,9 @@ enum Danger : uint8_t { kNoDanger = 0, kDeadly = 1, kSpikes = 2 };
 // stand (III: to crawl) on, water she wades through or swims in.
 enum Ground : uint8_t { kFloor = 0, kHole = 1, kTight = 2, kWade = 3, kSwim = 4 };
 // Of the floors, in the map's key only, after the dangers.
-enum FloorKey : uint8_t { kKeySlide = 3, kKeyWade = 4, kKeySwim = 5, kKeyFlow = 6, kKeyTrap = 7 };
+enum FloorKey : uint8_t { kKeySlide = 3, kKeyWade = 4, kKeySwim = 5, kKeyFlow = 6, kKeyTrap = 7, kKeyClimb = 8, kKeyBars = 9 };
+// Tomb Raider II and III: the walls beside a floor that she can climb like a ladder; III: bars on the ceiling over it, to swing along.
+enum Climb : uint8_t { kClimbNorth = 1, kClimbEast = 2, kClimbSouth = 4, kClimbWest = 8, kClimbWalls = 15, kClimbBars = 16 };
 
 // Tomb Raider III: what a floor or a ceiling is like on either side of a diagonal of its sector (the same on both when it is in
 // one piece), when it is not flat.
@@ -54,6 +56,7 @@ struct Room {
     std::vector<uint8_t> danger;          // Danger
     std::vector<int32_t> flow;            // where a current pushes her: 65536 = 360 degrees, 0 = +z, 0x4000 = +x; -1 = none there
     std::vector<uint8_t> trap;            // 1 = a trap that stays there (tomb::Trap; not the spikes, that are a Danger)
+    std::vector<uint8_t> climb;           // Climb, as the level says it: of the lowest floor, for all the height over it (climb_at)
     std::vector<int32_t> shape;           // number in `shapes`, -1 = none (always, but in Tomb Raider III)
     std::vector<Shape> shapes;
     const Shape* shape_of(int idx) const { return shape[idx] < 0 ? nullptr : &shapes[shape[idx]]; }
@@ -62,7 +65,8 @@ struct Room {
 
 // Markers: the things she works with to get on (keyholes, puzzle slots, levers), the doors they open, vehicles and what lies about,
 // shown once she has seen where they are, with how they stand now.
-using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch, tomb::kMarkItem, tomb::kMarkVehicle, tomb::kMarkFloor;
+using tomb::MarkKind, tomb::kMarkKeyhole, tomb::kMarkPuzzle, tomb::kMarkLever, tomb::kMarkDoor, tomb::kMarkHatch, tomb::kMarkItem, tomb::kMarkVehicle, tomb::kMarkFloor,
+      tomb::kMarkBlock;
 using tomb::kItemKey, tomb::kItemPiece, tomb::kItemMedipack, tomb::kItemWeapon, tomb::kItemAmmo, tomb::kItemFlares, tomb::kItemSecret;
 // What opens a door or a hatch, from the level's triggers: the strongest of those that work on it. kLockNone: nothing
 // does (scenery, or open from the start); kLockWalk: walking up to it (or past a spot); kLockOther: something else
@@ -81,7 +85,7 @@ struct Mark {
     int16_t start_state = -1;   // levers: the state they start the level in (their object's first animation)
     // Kept up to date by the game thread:
     bool found = false;         // she has seen where it is (kept in the map file)
-    bool used = false;          // levers: she has moved it at least once (kept in the file)
+    bool used = false;          // levers: she has moved it at least once (kept in the file); blocks: it is moving
     bool done = false;          // keyhole / slot filled, door / hatch open, lever away from where it started
     bool have = false;          // keyholes / puzzle slots: she carries what fits
     bool hidden = false;        // not shown (gone from the level; a vehicle: she rides it)
@@ -90,6 +94,8 @@ struct Mark {
 
 // The marker kind of an object of the game that runs (0 = not one), and for keyholes / puzzle slots which key / puzzle (0..3).
 int mark_kind(int object, int* sub);
+// It comes, goes or moves: read_items reads it, again and again.
+bool loose(const Mark& m);
 // Shown on the map: found, not hidden, and (doors, hatches) something opens it.
 bool mark_shown(const Mark& m);
 // Wants her attention: a keyhole / slot she carries the key / piece for, a lever she has not moved yet.
@@ -119,17 +125,22 @@ struct Level {
     std::vector<Slab> slabs;              // floors that fall when she steps on them, those still there
     std::vector<uint32_t> traps;          // the sectors with a Room::trap, room * 65536 + index, in order
     std::vector<Deck> decks;              // by room and index
-    std::vector<uint8_t> named;           // by item: 1 = some trigger names it. A bridge that none does is only to be looked at
+    std::vector<uint8_t> named;           // by item: Named, 0 = no trigger names it. Then a bridge is only to be looked at
     uint32_t secrets_found = 0;           // a bit for each: hers already
 };
+
+// What the triggers that name an item do with it.
+enum Named : uint8_t { kNamed = 1, kNamedPassing = 2,     // switch it off as she walks by (and most often on again as she comes back)
+                       kNamedOff = 4 };                   // a lever, or something that happens only once, switches it off
 
 // What of all that the map shows.
 struct Show {
     bool marks = false, items = false, secrets = false, vehicles = false, dangers = false;
     bool letters = true;                  // what is written on the floors: the S, the T, the arrows
-    bool any() const { return marks || items || secrets || vehicles || dangers; }
+    bool blocks = false, climbs = false;
+    bool any() const { return marks || items || secrets || vehicles || dangers || blocks; }   // (of the markers)
     bool of(const Mark& m) const {
-        return m.kind == kMarkVehicle ? vehicles : m.kind != kMarkItem ? marks : m.sub == kItemSecret ? secrets : items;
+        return m.kind == kMarkVehicle ? vehicles : m.kind == kMarkBlock ? blocks : m.kind != kMarkItem ? marks : m.sub == kItemSecret ? secrets : items;
     }
 };
 
@@ -148,8 +159,8 @@ struct Currents {
 // Where a swimmer at (x, z), in box `box`, is pushed to at first on her way to camera `camera`, as the game works it out: from box to box.
 // False when there is no way.
 bool current_target(const Currents& c, int x, int z, int box, int camera, int* to_x, int* to_z);
-// Reads which floors give a secret and which kill, and the currents, from the floor data and the spikes among the items: once a level, and
-// again when a flip map swaps its rooms.
+// Reads which floors give a secret and which kill, the currents and what can be climbed, from the floor data and the spikes among the items:
+// once a level, and again when a flip map swaps its rooms.
 void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, const Currents& currents, Level* out);
 // The secrets with a floor on the map, a bit for each, also those she has found; the dangers on it, bit 1 << Danger.
 uint32_t secrets_seen(const Level& L);
@@ -166,6 +177,9 @@ bool slides(const Room& r, int idx, int side, int* dx, int* dz);
 // Where a current pushes her on sector `idx` of room `room`, as Room::flow: that at the bottom of the water. *trap: is there one, at the bottom
 // if she has seen it, or at the surface?
 int flow_at(const Level& L, int room, int idx, bool* trap);
+// What she can climb from sector `idx` of room `room`, bits of Climb: the walls and steps on its sides (or on those of the room right above or
+// below it there, where a ladder begins or ends), the bars over it if there is room to hang from them.
+uint8_t climb_at(const Level& L, int room, int idx);
 // The sorts of floors on the map that have a line in its key, bit 1 << FloorKey.
 uint32_t floors_seen(const Level& L);
 // The same number for the same level, whichever halves of its flip-map pairs are in use.
@@ -192,13 +206,14 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
 // floor data `fd` what opens each door and hatch. found / used of a marker for the same item already in out->marks are
 // kept. The live state (done, have, hidden, start_state) is the caller's.
 void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
-// Reads what lies about to be picked up and the vehicles into out->marks, after the others, and the slabs, traps and bridges: what is in the rooms' item lists now, so
+// Reads what lies about to be picked up, the vehicles and the blocks into out->marks, after the others, and the slabs, traps (not those that
+// have been switched off) and bridges: what is in the rooms' item lists now, so
 // what she has picked up is gone, what an enemy has dropped is there, and a vehicle is where she left it. `riding`: the item of the
 // one she is on, -1 none: hidden, she is there herself. found is kept. True when anything that is shown is different.
 bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* out, int riding = -1);
 // Marks as found every marker she has seen (`now_ms`: the clock, for the ping; 0 = no ping): the floor it stands on is explored, or
-// that of the opening above or below it, if no shut trapdoor and no slab is in between; a door, a trapdoor: explored floor next to it, of
-// about its height. Returns how many were new.
+// that of the opening above or below it, if no shut trapdoor and no slab is in between; a block: also the floor on one of its sides; a door, a
+// trapdoor: explored floor next to it, of about its height. Returns how many were new.
 int find_marks(Level& L, uint32_t now_ms);
 
 // clear_seen forgets the markers that were found and the levers that were used too.
@@ -226,6 +241,7 @@ struct View {
     bool secrets = false;        // the floors that give a secret she has not found yet in another colour, with an S
     bool dangers = false;        // those that kill in red, those with spikes in purple, a T where there is a trap
     bool letters = true;         // draw the S, the T and the arrows
+    bool climbs = false;         // rungs along the walls she can climb, bars where they are on the ceiling
     double turn = 0.0;           // the picture will be turned by this (minimap()): so that an S stays upright
     uint32_t now_ms = 0;         // the clock, for the ping of a marker just found
 };

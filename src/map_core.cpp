@@ -187,6 +187,8 @@ bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out)
         else R.flow.assign(n, -1);
         if (keep) R.trap = out->rooms[i].trap;
         else R.trap.assign(n, 0);
+        if (keep) R.climb = out->rooms[i].climb;
+        else R.climb.assign(n, 0);
     }
     out->rooms.swap(next);
     return true;
@@ -340,8 +342,7 @@ int mark_kind(int o, int* sub) {
     return 0;
 }
 
-// Read again and again, by read_items: they come, go and move.
-static bool loose(const Mark& m) { return m.kind == kMarkItem || m.kind == kMarkVehicle; }
+bool loose(const Mark& m) { return m.kind == kMarkItem || m.kind == kMarkVehicle || m.kind == kMarkBlock; }
 
 bool mark_shown(const Mark& m) {
     if (!m.found || m.hidden) return false;
@@ -364,7 +365,7 @@ namespace {
 enum { kTrigTrigger = 0, kTrigPad = 1, kTrigSwitch = 2, kTrigKey = 3, kTrigPickup = 4, kTrigHeavy = 5, kTrigAntipad = 6,
        kTrigCombat = 7, kTrigDummy = 8, kTrigAnti = 9, kTrigHeavySwitch = 10, kTrigHeavyAnti = 11, kTrigMonkey = 12 };
 constexpr int kActObject = 0, kActCamera = 1, kActCurrent = 2, kActSecret = 10;
-constexpr int kFloorKills = -1;   // (no action of the game: what each_trigger says of a floor that kills)
+constexpr int kFloorKills = -1, kFloorClimb = -2;   // (no actions of the game: what each_trigger says of a floor that kills, of what can be climbed)
 
 // What opens item `target`, from one trigger: its type and (switch, key, pickup) the item that sets it off.
 uint8_t lock_of(int type, int ref_object) {
@@ -389,11 +390,12 @@ uint8_t lock_of(int type, int ref_object) {
     }
 }
 
-// Every trigger in the floor data of every room (the unused flip-map halves too): calls fn(type, ref, action, target, room, sector) for
+// Every trigger in the floor data of every room (the unused flip-map halves too): calls fn(type, ref, action, target, room, sector, once) for
 // each thing it does (ref: the item a switch / key / pickup trigger is about, -1 for the others). The entries are read
 // as TestTriggers reads them: [floor] [ceiling] [door] and others, then the trigger: its setup word, the item word for
 // switch / key / pickup triggers, then action words until one with the end bit; a camera action has a second word
-// that carries the end bit instead. A floor that kills has an entry of its own, before the trigger: fn(-1, -1, kFloorKills, 0, room, sector).
+// that carries the end bit instead. Before the trigger there are other entries: a floor that kills, fn(-1, -1, kFloorKills, 0, room, sector,
+// false); walls and bars to climb, the same with kFloorClimb and bits of Climb.
 template <class Fn> void each_trigger(const uint8_t* rooms, int count, const uint16_t* fd, Fn fn) {
     for (int i = 0; i < count; ++i) {
         const uint8_t* r = rooms + static_cast<size_t>(i) * tomb::ROOM_SIZE;
@@ -410,10 +412,14 @@ template <class Fn> void each_trigger(const uint8_t* rooms, int count, const uin
                 if (fn_type == 1 || floor_kind(fn_type) || ceil_kind(fn_type)) {
                     ++p;
                 } else if (fn_type == 5) {
-                    fn(-1, -1, kFloorKills, 0, i, k);
+                    fn(-1, -1, kFloorKills, 0, i, k, false);
+                } else if (fn_type == 6 && tomb::now->bit != TRML_GAME_TR1) {
+                    fn(-1, -1, kFloorClimb, e >> 8 & kClimbWalls, i, k, false);
+                } else if (fn_type == 19 && tomb::now->bit == TRML_GAME_TR3) {
+                    fn(-1, -1, kFloorClimb, int(kClimbBars), i, k, false);
                 } else if (fn_type == 4) {
                     const int type = (e >> 8) & 0x3F;
-                    ++p;   // timer, once, mask
+                    const bool once = (*p++ & 0x100) != 0;   // (the rest: its timer, its mask)
                     int ref = -1;
                     bool end = false;
                     if (type == kTrigSwitch || type == kTrigKey || type == kTrigPickup) {
@@ -425,10 +431,10 @@ template <class Fn> void each_trigger(const uint8_t* rooms, int count, const uin
                         const uint16_t w = *p++;
                         const int act = (w >> 10) & 0x1F;
                         end = (w & 0x8000) != 0;
-                        fn(type, ref, act, w & 0x3FF, i, k);
+                        fn(type, ref, act, w & 0x3FF, i, k, once);
                         if (act == kActCamera) end = (*p++ & 0x8000) != 0;
                     }
-                } else if (fn_type < 5 || (fn_type > 6 && fn_type < 19) || fn_type > 21) {   // (walls and ceilings she can climb...)
+                } else if (fn_type < 5 || (fn_type > 6 && fn_type < 19) || fn_type > 21) {   // (20, 21: for the mine cart)
                     break;   // no entry of these games: stop here
                 }
                 if (e & 0x8000) break;
@@ -469,7 +475,7 @@ void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8
         }
         std::sort(next.begin(), next.end(), [](const Mark& a, const Mark& b) { return a.item < b.item; });
         if (fd) {
-            each_trigger(rooms, count, fd, [&](int type, int ref, int action, int target, int, int) {
+            each_trigger(rooms, count, fd, [&](int type, int ref, int action, int target, int, int, bool) {
                 if (action != kActObject) return;
                 auto t = std::lower_bound(next.begin(), next.end(), target,
                                           [](const Mark& m, int v) { return m.item < v; });
@@ -602,13 +608,18 @@ void read_floors(const uint8_t* rooms, int count, const uint16_t* fd, const uint
         std::fill(R.secret.begin(), R.secret.end(), kNoSecret);
         std::fill(R.danger.begin(), R.danger.end(), kNoDanger);
         std::fill(R.flow.begin(), R.flow.end(), -1);
+        std::fill(R.climb.begin(), R.climb.end(), uint8_t(0));
     }
     std::vector<std::vector<int>> ways;                            // (by camera: many floors go to each)
     out->named.assign(0x400, 0);
-    each_trigger(rooms, count, fd, [&](int type, int, int action, int target, int room, int k) {
+    each_trigger(rooms, count, fd, [&](int type, int, int action, int target, int room, int k, bool once) {
         Room& R = out->rooms[room];
-        if (action == kActObject) out->named[target] = 1;
+        if (action == kActObject) {
+            const bool off = type == kTrigAnti || type == kTrigAntipad || type == kTrigHeavyAnti;
+            out->named[target] |= kNamed | (type == kTrigSwitch || (off && once) ? kNamedOff : off ? kNamedPassing : 0);
+        }
         if (k >= R.sectors() || R.pit[k] != kNoRoom) return;       // (the game goes by the lowest floor: over a hole nothing happens)
+        if (action == kFloorClimb) R.climb[k] |= static_cast<uint8_t>(target);
         if (action == kActCurrent && currents.cameras && (type == kTrigTrigger || type == kTrigAnti)) {
             const int x = R.x + k / R.nz * kSector + 512, z = R.z + k % R.nz * kSector + 512;
             const uint8_t* cam = currents.cameras + static_cast<size_t>(target) * tomb::CAMERA_STRIDE;
@@ -682,6 +693,17 @@ const tomb::Trap* trap_of(int object, int level) {
     for (const tomb::Trap& t : tomb::now->traps)
         if (object >= t.first && object < t.first + t.count) return t.not_in && t.not_in == level ? nullptr : &t;
     return nullptr;
+}
+
+// Has it been switched off? Most traps wait for her until a trigger on her way switches them on: those that wait are traps all the same, and
+// so are those that stop whenever she walks away. `named`: what the triggers do with it.
+bool switched_off(const uint8_t* it, const tomb::Trap& t, int named) {
+    if (t.sort == tomb::kTrapOnce || t.sort == tomb::kTrapAlways) return false;
+    const int bits = rd<uint16_t>(it, tomb::ITEM_BITS);
+    const bool all = (bits & tomb::ITEM_BITS_ALL) == tomb::ITEM_BITS_ALL, reversed = (bits & tomb::ITEM_BITS_REVERSED) != 0;
+    if (all) return (t.sort == tomb::kTrapFan && (bits & tomb::ITEM_BITS_ONCE)) || (reversed && rd<int16_t>(it, tomb::ITEM_TIMER) != -1);
+    // (its status says that it has been on)
+    return !reversed && (rd<uint16_t>(it, tomb::ITEM_FLAGS) & tomb::ITEM_STATUS_MASK) != 0 && (named & (kNamedPassing | kNamedOff)) != kNamedPassing;
 }
 
 // Adds the sectors where she meets a trap that is at (x, y, z) in `room`: the floor below it, and the surface of the water in between, or
@@ -787,15 +809,16 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
                     if (R.floor[k] != kWall && R.door[k] < 0) traps.push_back(static_cast<uint32_t>(i) << 16 | static_cast<uint32_t>(k));
                 }
                 const int side = (rd<uint16_t>(it, tomb::ITEM_ROT_Y) + 0x2000) >> 14 & 3;
-                const bool solid = static_cast<size_t>(idx) >= out->named.size() || out->named[idx];
-                if (solid && m.object >= tomb::now->bridge && m.object < tomb::now->bridge + 3) {
+                const int named = static_cast<size_t>(idx) < out->named.size() ? out->named[idx] : kNamed;
+                if (named && m.object >= tomb::now->bridge && m.object < tomb::now->bridge + 3) {
                     // (turned by 0 its lower edge is the west one, by a quarter the north one...)
                     add_deck(*out, i, x, z, {-1, 0, y, static_cast<uint8_t>(m.object - tomb::now->bridge), static_cast<uint8_t>(side)}, &decks);
                 } else if (tomb::now->drawbridge && m.object == tomb::now->drawbridge && rd<int16_t>(it, tomb::ITEM_STATE) == tomb::DOOR_STATE_OPEN) {
                     for (const int far : {1, 2})
                         add_deck(*out, i, x + ((side == 3) - (side == 1)) * far * kSector, z + ((side == 2) - (side == 0)) * far * kSector, {-1, 0, y, 0, 0}, &decks);
                 }
-                if (const tomb::Trap* t = trap_of(m.object, out->number); t && status != tomb::ITEM_STATUS_MASK && !(t->sort == tomb::kTrapOnce && status == tomb::ITEM_STATUS_DONE)) {
+                if (const tomb::Trap* t = trap_of(m.object, out->number); t && status != tomb::ITEM_STATUS_MASK && !(t->sort == tomb::kTrapOnce && status == tomb::ITEM_STATUS_DONE) &&
+                                                                 !switched_off(it, *t, named)) {
                     if (t->sort == tomb::kTrapLane) add_lane(*out, i, x, y, z, static_cast<uint16_t>(rd<int16_t>(it, tomb::ITEM_ROT_Y)), &traps);
                     else add_trap(*out, i, x, y, z, &traps);
                 }
@@ -807,6 +830,7 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
                     m.z = rd<int32_t>(it, tomb::ITEM_POS_Z);
                     m.room = i;
                     m.hidden = m.kind == kMarkVehicle && idx == riding;
+                    m.used = m.kind == kMarkBlock && status == tomb::ITEM_STATUS_ACTIVE;
                     next.push_back(m);
                 }
                 idx = rd<int16_t>(it, tomb::ITEM_NEXT_ITEM);
@@ -825,6 +849,7 @@ bool read_items(const uint8_t* rooms, int count, const uint8_t* items, Level* ou
     const auto first = std::find_if(out->marks.begin(), out->marks.end(), loose);
     const auto same = [](const Mark& a, const Mark& b) {
         if (a.item != b.item || a.object != b.object || a.hidden != b.hidden) return false;
+        if (a.kind == kMarkBlock) return a.x == b.x && a.y == b.y && a.z == b.z && a.room == b.room && a.used == b.used;
         // (a boat rocks on the water: that is no move)
         return a.hidden || (std::abs(a.x - b.x) < 64 && std::abs(a.y - b.y) < 128 && std::abs(a.z - b.z) < 64 && a.room == b.room);
     };
@@ -857,26 +882,64 @@ static bool covered(const Level& L, int x, int z, int top, int bottom) {
     return false;
 }
 
+// From a sector to that of the room above or below it there. False: there is none (or it has no water, if it must).
+static bool go(const Level& L, bool up, int* room, int* idx, bool wet = false) {
+    const Room& R = L.rooms[*room];
+    const int next = (up ? R.sky : R.pit)[*idx];
+    if (next == kNoRoom || next >= static_cast<int>(L.rooms.size())) return false;
+    const Room& N = L.rooms[next];
+    const int xi = *idx / R.nz + ((R.x - N.x) >> 10), zi = *idx % R.nz + ((R.z - N.z) >> 10);
+    if (xi < 0 || xi >= N.nx || zi < 0 || zi >= N.nz || (wet && !N.water && !N.swamp)) return false;
+    *room = next;
+    *idx = zi + xi * N.nz;
+    return true;
+}
+
+// Is there a wall on that side of a sector, or a step up, of two clicks at least?
+static bool rises(const Level& L, int room, int idx, int dx, int dz) {
+    const Room* R = &L.rooms[room];
+    const int mine = floor_y(*R, idx, 512, 512);
+    int xi = idx / R->nz + dx, zi = idx % R->nz + dz;
+    if (xi < 0 || xi >= R->nx || zi < 0 || zi >= R->nz) return true;
+    if (const int d = R->door[zi + xi * R->nz]; d >= 0 && d < static_cast<int>(L.rooms.size())) {
+        const Room& N = L.rooms[d];
+        xi += (R->x - N.x) >> 10;
+        zi += (R->z - N.z) >> 10;
+        if (xi < 0 || xi >= N.nx || zi < 0 || zi >= N.nz) return false;
+        R = &N;
+    }
+    const int k = zi + xi * R->nz;
+    return R->floor[k] == kWall || mine - floor_y(*R, k, 512, 512) >= 2 * kClick;
+}
+
+uint8_t climb_at(const Level& L, int room, int idx) {
+    int r = room, k = idx;
+    for (int hops = 0; hops < 32 && go(L, false, &r, &k); ++hops) {}
+    const uint8_t all = L.rooms[r].climb[k];
+    if (!all) return 0;
+    const int floor = floor_y(L.rooms[r], k, 512, 512);
+    int above = room, above_k = idx, below = room, below_k = idx;
+    const bool up = go(L, true, &above, &above_k), down = go(L, false, &below, &below_k);
+    uint8_t some = 0;
+    for (int i = 0; i < 4; ++i) {                        // north, east, south, west
+        const int dx = (i == 1) - (i == 3), dz = (i == 0) - (i == 2);
+        if ((all >> i & 1) && (rises(L, room, idx, dx, dz) || (up && rises(L, above, above_k, dx, dz)) || (down && rises(L, below, below_k, dx, dz)))) some |= 1 << i;
+    }
+    if (all & kClimbBars) {
+        for (int hops = 0; hops < 32 && go(L, true, &above, &above_k); ++hops) {}
+        if (floor - L.rooms[above].ceil[above_k] * kClick >= 4 * kClick) some |= kClimbBars;
+    }
+    return some;
+}
+
 Ground ground_at(const Level& L, int room, int idx, int* stand_room, int* stand_idx) {
-    const int n = static_cast<int>(L.rooms.size());
     const Room* R = &L.rooms[room];
     const int x = R->x + idx / R->nz * kSector + 512, z = R->z + idx % R->nz * kSector + 512;
     int r = room, k = idx;
-    // The sector of the room below or above there, if there is one with water (or if it need not have any).
-    const auto go = [&](const std::vector<uint8_t> Room::*way, bool wet) {
-        const int next = (L.rooms[r].*way)[k];
-        if (next == kNoRoom || next >= n) return false;
-        const Room& N = L.rooms[next];
-        const int xi = (x - N.x) >> 10, zi = (z - N.z) >> 10;
-        if (xi < 0 || xi >= N.nx || zi < 0 || zi >= N.nz || (wet && !N.water && !N.swamp)) return false;
-        r = next;
-        k = zi + xi * N.nz;
-        return true;
-    };
     const int lip = R->floor[idx] * kClick;
     const bool open = R->pit[idx] != kNoRoom && !covered(L, x, z, lip - 128, lip + 384);
     if (open)
-        for (int hops = 0; hops < 32 && go(&Room::pit, true); ++hops) {}
+        for (int hops = 0; hops < 32 && go(L, false, &r, &k, true); ++hops) {}
     *stand_room = r;
     *stand_idx = k;
     if (open && r == room) return kHole;
@@ -887,7 +950,7 @@ Ground ground_at(const Level& L, int room, int idx, int* stand_room, int* stand_
     if (R->sky[k] == kNoRoom && y - R->ceil[k] * kClick < (wet || tomb::now->triangles ? 400 : 762)) return kTight;
     if (!wet) return kFloor;
     if (R->swamp) return kWade;
-    for (int hops = 0; hops < 32 && go(&Room::sky, true); ++hops) {}
+    for (int hops = 0; hops < 32 && go(L, true, &r, &k, true); ++hops) {}
     // (full up to the ceiling: there is no air to walk in)
     if (L.rooms[r].sky[k] == kNoRoom || !tomb::now->swim_depth) return kSwim;
     return y - L.rooms[r].ceil[k] * kClick <= tomb::now->swim_depth ? kWade : kSwim;
@@ -923,6 +986,9 @@ uint32_t floors_seen(const Level& L) {
             const Ground g = ground_at(L, r, k, &sr, &sk);
             if (g == kWade) bits |= 1u << kKeyWade;
             if (g == kSwim) bits |= 1u << kKeySwim;
+            const uint8_t climb = climb_at(L, r, k);
+            if (climb & kClimbWalls) bits |= 1u << kKeyClimb;
+            if (climb & kClimbBars) bits |= 1u << kKeyBars;
             const Room& T = L.rooms[sr];
             bool trap;
             if (flow_at(L, r, k, &trap) >= 0) bits |= 1u << kKeyFlow;
@@ -965,12 +1031,27 @@ static bool place_seen(const Level& L, const Mark& m, bool* known) {
     return false;
 }
 
+// Has she seen a block: its top, or the floor on one of its sides? (Where it is as high as the room it is a wall on the map.)
+static bool block_seen(const Level& L, const Mark& m) {
+    if (m.room < 0 || m.room >= static_cast<int>(L.rooms.size())) return false;
+    const auto seen = [&](int r, int k) { return L.rooms[r].floor[k] != kWall && L.rooms[r].door[k] < 0 && L.rooms[r].seen[k]; };
+    if (seen(m.room, plain_index(L.rooms[m.room], m.x, m.z))) return true;
+    for (int i = 0; i < 4; ++i) {
+        int r = m.room, k = 0;
+        if (locate(L, m.x + ((i == 1) - (i == 3)) * kSector, m.y - 2 * kClick, m.z + ((i == 0) - (i == 2)) * kSector, &r, &k) && seen(r, k) &&
+            std::abs(floor_y(L.rooms[r], k, 512, 512) - m.y) <= 6 * kClick)
+            return true;
+    }
+    return false;
+}
+
 int find_marks(Level& L, uint32_t now_ms) {
     int added = 0;
     for (Mark& m : L.marks) {
         if (m.found) continue;
-        bool known = false, hit = false;
-        if (m.kind != kMarkDoor && m.kind != kMarkHatch) hit = place_seen(L, m, &known);
+        bool known = m.kind == kMarkBlock, hit = false;
+        if (known) hit = block_seen(L, m);
+        else if (m.kind != kMarkDoor && m.kind != kMarkHatch) hit = place_seen(L, m, &known);
         // A door: explored floor in the block of 3 x 3 sectors round it, not far above or below it: that is either side of it.
         const int cx = m.x >> 10, cz = m.z >> 10;
         for (const Room& R : L.rooms) {
@@ -1154,6 +1235,7 @@ constexpr float kDangerMix = 0.62f;
 Rgb mix(Rgb a, Rgb b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
 const Rgb kWallCol = {0.98f, 0.93f, 0.80f};
 const Rgb kFlowCol = {0.70f, 0.90f, 1.00f};          // what is written on deep water and over holes
+const Rgb kClimbCol = {0.45f, 0.95f, 0.45f};
 
 Rgb steep(Rgb c) { return mix(c, kSteep, kSteepMix); }
 
@@ -1204,6 +1286,33 @@ void glow(uint32_t* pix, int w, int h, double cx, double cy, double rad, float r
 }
 
 }  // namespace
+
+// Rungs along side `side` (0 west, 1 east, 2 north, 3 south) of the sector drawn from (x0, y0) to (x1, y1): a wall she can climb.
+static void rungs(uint32_t* pix, int w, int h, int x0, int y0, int x1, int y1, int side, float a) {
+    const int size = x1 - x0, deep = std::max(2, (size * 24 + 50) / 100), steps = size >= 26 ? 5 : size >= 13 ? 4 : size >= 8 ? 3 : 0;
+    const uint32_t ground = premul(0.05f, 0.07f, 0.05f, 0.85f * a), rung = premul(kClimbCol.r, kClimbCol.g, kClimbCol.b, a);
+    // (from `from` to `to` along the side)
+    const auto put = [&](int from, int to, uint32_t c) {
+        if (side == 0) fill_rect(pix, w, h, x0, y0 + from, x0 + deep, y0 + to, c);
+        else if (side == 1) fill_rect(pix, w, h, x1 - deep, y0 + from, x1, y0 + to, c);
+        else if (side == 2) fill_rect(pix, w, h, x0 + from, y0, x0 + to, y0 + deep, c);
+        else fill_rect(pix, w, h, x0 + from, y1 - deep, x0 + to, y1, c);
+    };
+    put(0, side < 2 ? y1 - y0 : size, steps ? ground : rung);
+    for (int i = 0; i < steps; ++i) {
+        const int from = (4 * i + 1) * size / (4 * steps);
+        put(from, std::max(from + 1, (4 * i + 3) * size / (4 * steps)), rung);
+    }
+}
+// Bars across it: they are on the ceiling.
+static void bars(uint32_t* pix, int w, int h, int x0, int y0, int x1, int y1, float a) {
+    const int size = y1 - y0, thick = std::max(1, (size * 9 + 50) / 100), n = size >= 9 ? 3 : 1;
+    for (int i = 0; i < n; ++i) {
+        const int y = y0 + (2 * i + 1) * size / (2 * n) - thick / 2;
+        fill_rect(pix, w, h, x0, y + thick, x1, y + 2 * thick, premul(0.05f, 0.07f, 0.05f, 0.5f * a));
+        fill_rect(pix, w, h, x0, y, x1, y + thick, premul(kClimbCol.r, kClimbCol.g, kClimbCol.b, 0.9f * a));
+    }
+}
 
 std::vector<int> storeys(const Level& L, int y, int* hers) {
     std::vector<int> at;                                 // the height of every floor she has seen
@@ -1289,6 +1398,7 @@ const Rgb kAmmoCol = {0.86f, 0.66f, 0.46f};
 const Rgb kFlareCol = {1.00f, 0.58f, 0.24f};
 const Rgb kSecretCol = {1.00f, 0.86f, 0.16f};
 const Rgb kVehicleCol = {0.74f, 0.93f, 0.36f};
+const Rgb kBlockCol = {0.66f, 0.71f, 0.78f};
 constexpr uint32_t kPingMs = 1500;   // how long a marker just found sends out rings
 
 // Anti-aliased shapes, by distance (premultiplied, over).
@@ -1335,6 +1445,7 @@ Rgb kind_colour(const Mark& m) {
         case kMarkPuzzle: return kPuzzleCol;
         case kMarkLever: return m.sub ? kUwLeverCol : kLeverCol;
         case kMarkVehicle: return kVehicleCol;
+        case kMarkBlock: return kBlockCol;
         case kMarkItem:
             switch (m.sub) {
                 case kItemKey: return kKeyCol;
@@ -1449,6 +1560,24 @@ void glyph_wheel(uint32_t* pix, int w, int h, double cx, double cy, double s, Rg
     disc(pix, w, h, cx, cy, 0.30 * s, c, a);
 }
 
+// A block from above, `half` pixels to each side, turned as the map is (the cosine and the sine): stone, with arrowheads to where it goes.
+void block(uint32_t* pix, int w, int h, double cx, double cy, double half, double cs, double sn, float a) {
+    const auto put = [&](const double (*at)[2], int n, double size, int quarter, Rgb c, float k) {
+        double p[4][2];
+        for (int i = 0; i < n; ++i) {
+            double x = at[i][0], y = at[i][1];
+            for (int q = 0; q < quarter; ++q) std::swap(x, y), x = -x;
+            p[i][0] = x * cs + y * sn;
+            p[i][1] = y * cs - x * sn;
+        }
+        shape(pix, w, h, cx, cy, size, p, n, c, k);
+    };
+    static const double square[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}, head[3][2] = {{0, -0.80}, {0.34, -0.36}, {-0.34, -0.36}};
+    put(square, 4, half, 0, kInk, 0.9f * a);
+    put(square, 4, half - std::max(1.0, half * 0.14), 0, kBlockCol, a);
+    for (int q = 0; q < 4; ++q) put(head, 3, half, q, kInk, 0.8f * a);
+}
+
 // A round badge (dark disc, coloured rim) for keyholes, slots, levers and the lock on a door.
 void badge(uint32_t* pix, int w, int h, double cx, double cy, double s, Rgb rim, float a) {
     disc(pix, w, h, cx, cy, s + 1.2, kInk, 0.88f * a);
@@ -1491,9 +1620,12 @@ void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, cons
     }
     if (m.kind == kMarkFloor) {
         const Rgb col = m.lock == kKeySlide ? steep(kSand) : m.lock == kKeyWade ? kShallow : m.lock == kKeySwim || m.lock == kKeyFlow ? kDeep
-                        : m.lock == kKeyTrap ? kSand : m.lock ? mix(kSand, m.lock == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix) : mix(kSand, kSecretFloor, kSecretMix);
+                        : m.lock == kKeyTrap || m.lock == kKeyClimb || m.lock == kKeyBars ? kSand : m.lock ? mix(kSand, m.lock == kDeadly ? kDeadlyFloor : kSpikesFloor, kDangerMix) : mix(kSand, kSecretFloor, kSecretMix);
         const double p[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
         shape(pix, w, h, cx, cy, s, p, 4, col, alpha);
+        const int x0 = static_cast<int>(std::lround(cx - s)), y0 = static_cast<int>(std::lround(cy - s)), size = static_cast<int>(std::lround(2 * s));
+        if (m.lock == kKeyClimb) rungs(pix, w, h, x0, y0, x0 + size, y0 + size, 0, alpha);
+        if (m.lock == kKeyBars) bars(pix, w, h, x0, y0, x0 + size, y0 + size, alpha);
         if (!m.have) return;
         if (!m.lock) letter(pix, w, h, cx, cy, s * 1.4, kLetterS, 0.0, kInk, 0.6f * alpha);
         if (m.lock == kKeyTrap || m.lock == kSpikes) letter(pix, w, h, cx, cy, s * 1.4, kLetterT, 0.0, kInk, 0.7f * alpha);
@@ -1501,6 +1633,7 @@ void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, cons
         if (m.lock == kKeyFlow) way(pix, w, h, cx, cy, s * 1.5, 1, 0, kFlowCol, 0.8f * alpha);
         return;
     }
+    if (m.kind == kMarkBlock) return block(pix, w, h, cx, cy, s, 1, 0, alpha);
     if (m.kind == kMarkItem && m.sub == kItemSecret) return star(pix, w, h, cx, cy, s, c, alpha);
     if (m.kind == kMarkItem) {
         // Square, where what she uses in its place is round.
@@ -1551,12 +1684,12 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
     const double S = kSector * v.ppu;
     struct Pip { double d, ang; const Mark* m; };
     std::vector<Pip> pips;
-    // Doors and hatches first (under the badges), then the rest; urgent ones last.
+    // Doors, hatches and blocks first (under the badges), then the rest; urgent ones last.
     for (int pass = 0; pass < 3; ++pass)
         for (const Mark& m : L.marks) {
             if (!mark_shown(m) || !v.show.of(m)) continue;
-            const bool door = m.kind == kMarkDoor || m.kind == kMarkHatch;
-            if ((pass == 0) != door || (pass == 2) != (!door && mark_urgent(m))) continue;
+            const bool door = m.kind == kMarkDoor || m.kind == kMarkHatch, under = door || m.kind == kMarkBlock;
+            if ((pass == 0) != under || (pass == 2) != (!under && mark_urgent(m))) continue;
             double ox, oy;
             to_screen(m.x - v.cx, m.z - v.cz, &ox, &oy);
             if (m.kind == kMarkItem) {
@@ -1624,6 +1757,8 @@ void paint_marks(const Level& L, const MarkView& v, uint32_t* pix, int w, int h)
                     badge(pix, w, h, px, py, s * 0.78, bc, la);
                     lock_glyph(pix, w, h, px, py, s * 0.78, m.lock, la);
                 }
+            } else if (m.kind == kMarkBlock) {
+                block(pix, w, h, px, py, std::max(s * 0.7, S * 0.46), cs, sn, la);
             } else {
                 mark_icon(pix, w, h, px, py, m.kind == kMarkItem ? s * 0.85 : s, m, la);
             }
@@ -1751,6 +1886,8 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
                 }
             }
         }
+        const uint8_t climb = v.climbs ? climb_at(L, c.room, c.idx) : uint8_t(0);
+        if (climb & kClimbBars) bars(pix, w, h, X0, Y0, X1, Y1, la);
         // What is written on it, one thing only: a secret, a trap, where she slides to, where a current pushes her.
         const bool room_for = v.letters && S >= 9.0;
         bool trap = false;
@@ -1815,6 +1952,9 @@ void paint(const Level& L, const View& v, uint32_t* pix) {
             else if (s == 2) fill_rect(pix, w, h, X0, Y0, X1, Y0 + t, col);
             else fill_rect(pix, w, h, X0, Y1 - t, X1, Y1, col);
         }
+        static const uint8_t kSides[4] = {kClimbWest, kClimbEast, kClimbNorth, kClimbSouth};
+        for (int s = 0; s < 4; ++s)
+            if (climb & kSides[s]) rungs(pix, w, h, X0, Y0, X1, Y1, s, la);
     }
 
     if (v.show.any()) {

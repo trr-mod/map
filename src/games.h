@@ -42,6 +42,11 @@ constexpr uint32_t ITEM_OBJECT    = 0x10;         // int16
 constexpr uint32_t ITEM_STATE     = 0x12;         // int16: its animation state
 constexpr uint32_t ITEM_ROOM      = 0x1C;         // int16
 constexpr uint32_t ITEM_NEXT_ITEM = 0x1E;         // int16: the next one in the room
+constexpr uint32_t ITEM_TIMER     = 0x2A;         // int16: ticks left of what a trigger has switched on for a while; 0 = for good, -1 = over
+constexpr uint32_t ITEM_BITS      = 0x2C;         // uint16: what its triggers have done
+constexpr uint16_t ITEM_BITS_ALL  = 0x3E00;       // all five of these: switched on (some traps need more than one trigger)...
+constexpr uint16_t ITEM_BITS_REVERSED = 0x4000;   // ...or, with this one, off: it was on as the level began
+constexpr uint16_t ITEM_BITS_ONCE = 0x0100;       // no trigger can change it any more
 constexpr uint32_t ITEM_POS_X     = 0x58;         // int32; y grows downward
 constexpr uint32_t ITEM_POS_Y     = 0x5C;
 constexpr uint32_t ITEM_POS_Z     = 0x60;
@@ -65,7 +70,8 @@ constexpr uint32_t HOST_READ_SLOT = 0xE0;         // const uint8_t* (int slot): 
 
 // What the map marks.
 enum MarkKind : uint8_t { kMarkKeyhole = 1, kMarkPuzzle = 2, kMarkLever = 3, kMarkDoor = 4, kMarkHatch = 5, kMarkItem = 6, kMarkVehicle = 7,
-                          kMarkFloor = 8 };       // a floor of another colour (Room::secret, danger): no marker on the map, only a line of its key
+                          kMarkFloor = 8,         // a floor of another colour (Room::secret, danger): no marker on the map, only a line of its key
+                          kMarkBlock = 9 };       // she pushes and pulls it. The floor it stands on is a block higher, a wall if that is the ceiling
 // What lies about to be picked up (kMarkItem), by what it is for. Not the crystals that save the game.
 enum ItemSort : uint8_t { kItemKey = 0, kItemPiece = 1, kItemMedipack = 2, kItemWeapon = 3, kItemAmmo = 4, kItemFlares = 5, kItemSecret = 6 };
 struct Marked {
@@ -76,7 +82,9 @@ struct Marked {
 
 // Traps that stay where they are: not what rolls or comes after her, nor the spikes, which Game::spikes says.
 enum TrapSort : uint8_t { kTrapFixed = 0, kTrapOnce = 1,      // (this one is spent when it is done: what falls on her)
-                          kTrapLane = 2 };                    // back and forth, from wall to wall, the way it faces
+                          kTrapLane = 2,                      // back and forth, from wall to wall, the way it faces
+                          kTrapFan = 3,                       // a trigger that works only once switches it off for good
+                          kTrapAlways = 4 };                  // (no trigger switches it off)
 struct Trap {
     int16_t first, count;
     uint8_t sort;
@@ -133,7 +141,7 @@ inline constexpr Game TR1 = {
     {{137, 4, kMarkKeyhole, 0}, {118, 4, kMarkPuzzle, 0}, {122, 4, kMarkPuzzle, 0},
      {55, 1, kMarkLever, 0}, {56, 1, kMarkLever, 1}, {57, 8, kMarkDoor, 0}, {65, 2, kMarkHatch, 0},
      {129, 4, kMarkItem, kItemKey}, {110, 4, kMarkItem, kItemPiece}, {126, 1, kMarkItem, kItemPiece}, {141, 3, kMarkItem, kItemPiece},   // (126 the lead bar, 143 the Scion)
-     {93, 2, kMarkItem, kItemMedipack}, {84, 4, kMarkItem, kItemWeapon}, {89, 3, kMarkItem, kItemAmmo}},
+     {93, 2, kMarkItem, kItemMedipack}, {84, 4, kMarkItem, kItemWeapon}, {89, 3, kMarkItem, kItemAmmo}, {48, 4, kMarkBlock, 0}},
     // swinging blade; darts; slamming doors; sword of Damocles; hammer of Thor; lightning; falling ceiling; lava; flames
     {{36, 1, kTrapFixed}, {40, 1, kTrapFixed}, {42, 1, kTrapFixed}, {43, 1, kTrapOnce}, {44, 1, kTrapFixed}, {46, 1, kTrapFixed}, {53, 1, kTrapOnce},
      {177, 1, kTrapFixed}, {179, 1, kTrapFixed}},
@@ -149,11 +157,11 @@ inline constexpr Game TR2 = {
      {92, 2, kMarkLever, 0}, {103, 2, kMarkLever, 0}, {105, 1, kMarkLever, 1}, {106, 8, kMarkDoor, 0}, {114, 2, kMarkHatch, 0},
      {193, 4, kMarkItem, kItemKey}, {174, 4, kMarkItem, kItemPiece}, {205, 2, kMarkItem, kItemPiece}, {149, 2, kMarkItem, kItemMedipack},
      {135, 7, kMarkItem, kItemWeapon}, {143, 6, kMarkItem, kItemAmmo}, {151, 1, kMarkItem, kItemFlares}, {190, 3, kMarkItem, kItemSecret},   // (190: the dragons)
-     {13, 2, kMarkVehicle, 0}},   // snowmobile, motorboat. (An enemy's snowmobile is a 51, and a 13 once he is dead.)
+     {67, 4, kMarkBlock, 0}, {13, 2, kMarkVehicle, 0}},   // snowmobile, motorboat. (An enemy's snowmobile is a 51, and a 13 once he is dead.)
     // sandbag; darts; slamming doors; propeller, saw, hook; falling ceiling; rolling spindle; blades in a wall, in a statue; icicles;
     // springboard; spikes that come down; fans; swinging box; mine
-    {{58, 1, kTrapFixed}, {62, 1, kTrapFixed}, {64, 1, kTrapFixed}, {76, 3, kTrapFixed}, {79, 1, kTrapOnce}, {80, 1, kTrapLane}, {81, 2, kTrapFixed},
-     {84, 1, kTrapOnce}, {86, 2, kTrapFixed}, {94, 3, kTrapFixed}, {222, 1, kTrapOnce}},
+    {{58, 1, kTrapAlways}, {62, 1, kTrapFixed}, {64, 1, kTrapFixed}, {76, 3, kTrapFan}, {79, 1, kTrapOnce}, {80, 1, kTrapLane}, {81, 2, kTrapFixed},
+     {84, 1, kTrapOnce}, {86, 1, kTrapAlways}, {87, 1, kTrapFixed}, {94, 2, kTrapFan}, {96, 1, kTrapAlways}, {222, 1, kTrapOnce}},
     {"LVL_ASSAULT", "LVL_WALL", "LVL_BOAT", "LVL_VENICE", "LVL_OPERA", "LVL_RIG", "LVL_PLATFORM", "LVL_UNWATER", "LVL_KEEL",
      "LVL_LIVING", "LVL_DECK", "LVL_SKIDOO", "LVL_MONASTRY", "LVL_CATACOMB", "LVL_ICECAVE", "LVL_EMPRTOMB", "LVL_FLOATING",
      "LVL_XIAN", "LVL_HOUSE", "LVL_LEVEL1", "LVL_LEVEL2", "LVL_LEVEL3", "LVL_LEVEL4", "LVL_LEVEL5"}};
@@ -166,11 +174,11 @@ inline constexpr Game TR3 = {
      {117, 2, kMarkLever, 0}, {128, 2, kMarkLever, 0}, {130, 1, kMarkLever, 1}, {131, 8, kMarkDoor, 0}, {139, 2, kMarkHatch, 0},
      {224, 4, kMarkItem, kItemKey}, {205, 4, kMarkItem, kItemPiece}, {236, 2, kMarkItem, kItemPiece}, {240, 4, kMarkItem, kItemPiece},   // (240: the artefacts)
      {176, 2, kMarkItem, kItemMedipack}, {160, 8, kMarkItem, kItemWeapon}, {169, 7, kMarkItem, kItemAmmo}, {178, 1, kMarkItem, kItemFlares},
-     {14, 4, kMarkVehicle, 0}, {19, 1, kMarkVehicle, 0}},   // kayak, boat, quad bike, mine cart; the UPV. (18 is a gun that stays where it is.)
-    // electric wire, tripwire; swinging blade; darts; slamming doors; hook; falling ceiling; rolling spindle; blades in a wall; icicles;
+     {97, 4, kMarkBlock, 0}, {14, 4, kMarkVehicle, 0}, {19, 1, kMarkVehicle, 0}},   // kayak, boat, quad bike, mine cart; the UPV. (18 is a gun that stays where it is.)
+    // lasers; swinging blade; darts; slamming doors; hook; falling ceiling; rolling spindle; blades in a wall; icicles;
     // spikes that come down; propeller (in the meteorite's cavern it is the meteorite), fan, stamper; electric field
-    {{67, 2, kTrapFixed}, {86, 1, kTrapFixed}, {91, 1, kTrapFixed}, {94, 1, kTrapFixed}, {106, 1, kTrapFixed}, {107, 1, kTrapOnce}, {108, 1, kTrapLane},
-     {111, 1, kTrapFixed}, {113, 1, kTrapOnce}, {116, 1, kTrapFixed}, {119, 1, kTrapFixed, 19}, {120, 2, kTrapFixed}, {292, 1, kTrapFixed}},
+    {{67, 2, kTrapFixed}, {86, 1, kTrapFixed}, {91, 1, kTrapAlways}, {94, 1, kTrapFixed}, {106, 1, kTrapAlways}, {107, 1, kTrapOnce}, {108, 1, kTrapLane},
+     {111, 1, kTrapFixed}, {113, 1, kTrapOnce}, {116, 1, kTrapFixed}, {119, 1, kTrapFan, 19}, {120, 1, kTrapFan}, {121, 1, kTrapFixed}, {292, 1, kTrapFixed}},
     {"LVL_HOUSE", "LVL_JUNGLE", "LVL_TEMPLE", "LVL_QUADCHAS", "LVL_TONYBOSS", "LVL_SHORE", "LVL_CRASH", "LVL_RAPIDS",
      "LVL_TRIBOSS", "LVL_ROOFS", "LVL_SEWER", "LVL_TOWER", "LVL_OFFICE", "LVL_NEVADA", "LVL_COMPOUND", "LVL_AREA51",
      "LVL_ANTARC", "LVL_MINES", "LVL_CITY", "LVL_CHAMBER", "LVL_STPAUL", "LVL_SCOTLAND", "LVL_WILLSDEN", "LVL_CHUNNEL",
