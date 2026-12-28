@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.15", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.0.0", "linerec, TR Mod Loader", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
 
 using trml::tr;
 

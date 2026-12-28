@@ -1,182 +1,186 @@
 # TR Mod Map
 
-Mappa e minimappa per **Tomb Raider I-III Remastered**: mostrano i luoghi che Lara ha già visto. È una mod per TR Mod Loader.
+A map and a minimap for **Tomb Raider I-III Remastered** that fill in as Lara explores. A mod for [TR Mod Loader](../../../tr-mod-loader).
 
-Versione 1.15.
+<p align="center"><img src="docs/game.gif" width="886" alt="Lara dives and swims in Antarctica while the minimap fills in, then the map is opened, with the new and with the classic graphics side by side"></p>
 
-## Giochi
+Version 1.0.0. For the Steam build 25209630 of the game, on Windows.
 
-La stessa DLL funziona con tutti e tre i giochi.
+**[Download](../../releases/latest)** · [Install](#install) · [Using the map](#using-the-map) · [Reading the map](#reading-the-map) · [Saved games](#the-map-and-your-saved-games)
 
-| Gioco | Cartella | Stato |
+## What it does
+
+- **Only what Lara has seen.** The floor appears as she sees it; walls, high floors and low ceilings stop her view.
+- **A minimap** in the corner you like, that turns with the camera.
+- **What matters is marked:** levers, doors, keyholes, items, blocks to push, vehicles, traps, walls to climb. What you can use now glows.
+- **Enemies and allies** that are in sight.
+- **Your own pins**, to remember a place.
+- **It goes with your saved games:** load one, and the map is as it was then.
+- **Secrets stay secret** unless you ask for them.
+
+<p align="center"><img src="docs/jungle.png" width="800" alt="The map in the Jungle: levers, doors, a pushable block, water and a wall to climb"></p>
+
+<p align="center"><img src="docs/walk.gif" width="800" alt="The map of St. Francis' Folly filling in as Lara walks"></p>
+
+<p align="center"><img src="docs/minimap.gif" width="886" alt="The minimap turning with Lara in Tibetan Foothills; the red dot is an eagle"></p>
+
+## Install
+
+You need [TR Mod Loader](../../../tr-mod-loader) **1.0.0 or later** first. Then, with the game closed:
+
+1. Download the zip from [Releases](../../releases/latest) and extract it anywhere but in the game's folder.
+2. Copy what is in `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II, `dist\3` into `3` for III. `map.dll` ends up
+   in `mods`.
+3. Start the game, press F11, open **Loader and mods** and switch on `map.dll`.
+4. Start the game again.
+
+## Using the map
+
+| | Keyboard and mouse | Controller |
 |---|---|---|
-| Tomb Raider I | `1` | funziona, provata nel gioco (build Steam 25209630) |
-| Tomb Raider II | `2` | funziona, provata nel gioco (build Steam 25209630) |
-| Tomb Raider III | `3` | funziona, provata nel gioco (build Steam 25209630) |
+| Open and close | M (also Esc to close) | *Open the map* in the menu, or a button you choose there; B to close |
+| Move | drag, W A S D or arrows | left stick |
+| Zoom | wheel, + / - | LT / RT |
+| Go up or down a storey | Page Up / Page Down, or Shift + wheel | RB / LB |
+| Back to Lara | right click or Space | A |
+| Put a pin, or change its symbol | P or Enter | X |
+| Remove a pin | Delete | Y |
 
-## Installare
+The level stands still while the map is open.
 
-Scarica lo zip dell'ultima versione dalle [Release](../../releases/latest) ed estrailo in una cartella qualsiasi, non in quella del gioco.
+Keys, corner, size, area shown and how far Lara sees are in the page **Map** of the menu (F11), with a switch for each kind of sign.
 
-Serve prima **TR Mod Loader 0.15.0 o successivo** (repository `tr-mod-loader`). Poi, a gioco chiuso:
+<p align="center"><img src="docs/menu.png" width="430" alt="The map's page in the menu"></p>
 
-1. copia il contenuto di `dist\1` nella cartella `1` del gioco per Tomb Raider I, quello di `dist\2` nella `2` per il II
-   e quello di `dist\3` nella `3` per il III: `map.dll` finisce in `mods`;
-2. avvia il gioco, premi F11, apri "Loader e mod" e accendi `map.dll`;
-3. riavvia il gioco.
+**Storeys.** The map opens on Lara's storey. If she has seen others, the one you are looking at is written under the title: +1 is the first
+above hers, -1 the first below. The minimap always shows hers.
 
-## Usarla
+**Pins.** A pin goes in the middle of the map. Press again on it to change its symbol: **?** to come back, **!** to be careful, **✓** done,
+**×** nothing here. Each level holds up to 100. On the minimap those with ? and ! have an arrow at the edge when they are far.
 
-La mappa parte vuota: il pavimento compare man mano che Lara lo vede, e muri, piani alti e soffitti bassi le bloccano la vista.
-Le pareti sono linee chiare, i dislivelli linee scure; i piani più lontani dal suo sono sfumati. In
-Tomb Raider III molti riquadri sono divisi in due triangoli ad altezze diverse, e la mappa li disegna così.
+## Reading the map
 
-Il colore di una casella dice che cosa ci fa Lara:
+Light lines are walls, dark lines are changes of height. The higher a floor, the lighter it is; storeys far from Lara's fade away.
 
-- **sabbia**: ci cammina, anche sopra una botola chiusa o un ponte. Più è in alto, più è chiara;
-- **sabbia grigiastra con una freccia**: è troppo ripida, e Lara scivola dove indica la freccia;
-- **azzurro**: acqua bassa, dove cammina lentamente. Anche le paludi del III;
-- **blu scuro**: acqua dove nuota. Nel I è sempre così, perché lì Lara nuota anche nell'acqua bassa;
-- **nero**: un foro; **marrone scuro**: il soffitto è troppo basso per starci.
+| Colour of a floor | |
+|---|---|
+| Sand | Lara walks on it |
+| Greyish sand with an arrow | a slope: she slides where the arrow points |
+| Light blue | shallow water or a swamp, where she wades |
+| Dark blue | water where she swims; arrows show where a current takes her |
+| Red | it kills her at once: lava, but also the rapids of Madubu Gorge |
+| Purple | spikes: they kill her if she falls on them |
+| Gold with an **S** | a secret still to be found (off at first) |
+| Black | a hole |
+| Dark brown | the ceiling is too low |
 
-Su alcune caselle c'è anche un segno: una **freccia** dove Lara scivola, o nell'acqua dove una corrente la spinge (nella direzione che prende
-all'inizio, calcolata come fa il gioco); una **T** dove c'è una trappola che sta ferma al suo posto; una **S** dove c'è un segreto. In ogni
-casella c'è un segno solo: prima la S, poi la T, poi la freccia. Si spengono tutti insieme con "Lettere e frecce", e i colori restano.
+<p align="center"><img src="docs/rapids.png" width="800" alt="Madubu Gorge: currents, deadly rapids and shallow water"></p>
 
-| | Tastiera e mouse | Controller |
-|---|---|---|
-| Aprire e chiudere | M (anche Esc per chiudere) | dal menu, "Apri la mappa"; B per chiudere |
-| Spostarsi | trascinare, W A S D o frecce | levetta sinistra |
-| Zoom | rotella, + / - | LT / RT |
-| Cambiare piano | Pag su e Pag giù, o Maiusc + rotella | RB e LB |
-| Tornare a Lara | clic destro, Spazio | A |
-| Mettere un segnalino, cambiarne il simbolo | P o Invio | X |
-| Togliere un segnalino | Canc | Y |
+| Sign | |
+|---|---|
+| Red drop | an enemy in sight, pointing where it faces; an arrow at the edge of the minimap if it is beyond it |
+| Green drop with a light dot | an ally in sight |
+| **T** | a trap that stays in its place |
+| Square stone with four arrows | a block to push; the map follows it when Lara moves it |
+| Green rungs | a wall to climb (II and III) |
+| Green bars across a floor | a ceiling Lara can swing from (III) |
+| Light frame | a trapdoor: light when shut, green when open |
+| Steering wheel | a vehicle, where Lara left it (II and III) |
+| Square symbols | keys, pieces, weapons, medipacks, ammo and flares not picked up yet |
+| Star | a secret of Tomb Raider II, a dragon (off at first) |
 
-La mappa si apre al piano di Lara. Se in ciò che ha visto ci sono altri piani, sotto il titolo c'è scritto quale stai guardando: +1 è il
-primo sopra il suo, -1 il primo sotto. Il piano scelto è a colori pieni e gli altri quasi spariscono. Tornando a Lara, o riaprendo
-la mappa, si torna al suo. La minimappa resta sempre al piano di Lara.
+<details>
+<summary><b>The finer points</b></summary>
 
-Le pareti che Lara può scalare (nel II e nel III) hanno una fila di pioli verdi sul loro lato, vista dal pavimento o da un piano più in
-alto. Dove nel III può appendersi al soffitto, la casella è attraversata da sbarre verdi. Si spengono con "Pareti da scalare".
+- **Secrets** could be given away before you find them, so they are off until you switch on *Secrets*. Even then they show only once Lara has
+  seen the place.
+- **Enemies and allies** are those that Lara or the camera has in sight, up to 20 blocks away: not behind a wall or a shut door, and not those
+  that have not woken up yet, such as statues that come to life. They stay for one second after they go out of sight.
+- **Allies** are the monks of II, until Lara hurts one. In III they are the soldiers of Crash Site, the prisoners and the guards with
+  flamethrowers, each until she hurts them (the guards are enemies in Meteorite Cavern and in New Game+), and Winston. There are none in I.
+- **Traps**: the T is on the floor below the trap and goes away when it is spent, or while something switches it off. Boulders, advancing walls
+  and other things that move do not have one.
+- **One sign for each floor**: first the S, then the T, then the arrow. *Letters and arrows* hides them all and leaves the colours.
+- **Bridges** show when Lara is as high as they are or higher; from below you see what is under them.
+- **Water in I** is always dark blue, because there Lara also swims in shallow water.
+- With the classic graphics the texts are in the game's original letters.
 
-I nemici sono gocce rosse e gli alleati gocce verdi con un punto chiaro, con la punta dove sono rivolti. Ci sono solo quelli che Lara o la
-telecamera hanno in vista, fino a 20 caselle di distanza: non chi è dietro un muro, una porta o una botola chiusa, e nemmeno chi non si è
-ancora svegliato, come le statue che prendono vita. Quando escono dalla vista restano ancora un secondo. Se un nemico in vista è oltre il
-bordo della minimappa, lì c'è una freccia rossa. Sono alleati i monaci del II, finché Lara non ne ferisce uno; nel III i soldati del Luogo
-dello Schianto, i prigionieri e le guardie con il lanciafiamme, ognuno finché lei non lo ferisce (le guardie sono nemiche nella Caverna del
-Meteorite e in Nuova partita+); e Winston. Nel I non ce ne sono. Si spengono con "Nemici e alleati" (nel I "Nemici").
+</details>
 
-I segnalini li metti tu, al centro della mappa: quando la apri è il punto in cui sta Lara, e se la sposti lo indica un piccolo mirino.
-Premendo di nuovo sullo stesso segnalino cambia il simbolo: **?** per un posto in cui tornare, **!** per uno in cui stare attenti, **✓** per
-uno finito, **×** per uno dove non c'è niente. Si vedono anche sulla minimappa, e quelli con ? e ! hanno una freccia sul suo bordo quando sono
-lontani. Ogni livello ne tiene fino a 100. Si nascondono con "I tuoi segnalini".
+## The map and your saved games
 
-Un ponte si vede quando Lara è alla sua altezza o più in alto; da sotto si vede ciò che c'è sotto. Il ponte levatoio del II compare quando
-è abbassato.
+The map is kept with each saved game. When you load one, also after Lara's death, it goes back to how it was then, pins included. What you have
+seen since the last save is lost, like everything else. A new game, or a level started again, begins with an empty map and leaves the others alone.
 
-Scritte e bordi hanno i colori del menu: oro in Tomb Raider I, verde nel II, azzurro e arancione nel III. Con la grafica classica le scritte
-sono nelle lettere originali del gioco, su riquadri come i suoi, e cambiano insieme alla grafica; ci pensa il loader. Mentre la mappa è
-aperta il livello resta fermo. La minimappa sta in un angolo durante il gioco e sparisce con i menu e in modalità foto.
-Serrature, incastri, leve, porte e oggetti compaiono dopo che Lara li ha visti: non attraverso porte e botole chiuse, muri e pavimenti. Ciò che si può usare è evidenziato, anche con una freccia sul bordo della minimappa se è lontano.
+**Your saved games are only read, never changed.** The maps are files of the mod's own, in `mods\map`, one for each saved game. If a saved game is
+gone, its map is put aside and deleted after a week.
 
-I veicoli hanno un volante come simbolo: motoslitta e motoscafo nel II; kayak, motoscafo, quad, carrello e sottomarino nel III. Il simbolo
-resta dove Lara lascia il veicolo e sparisce mentre lo guida. La motoslitta di un nemico compare quando lui è morto. Si spengono con
-"Veicoli" (che nel I non c'è).
+## Languages
 
-I blocchi da spingere sono quadrati di pietra con quattro frecce. Se Lara ne sposta uno, la mappa lo segue. Si spengono con
-"Blocchi da spingere".
+The mod speaks the 20 languages of the game and follows the one chosen there. The translations have not been reviewed by native speakers yet:
+corrections are welcome.
 
-I segreti si vedono dopo che Lara ha visto il posto. Nel II sono i draghi, con una stella dorata che sparisce quando li raccoglie. Nel I
-e nel III sono caselle del pavimento, dorate e con una S al centro finché il segreto è da trovare: quando è preso tornano caselle comuni.
-Siccome possono svelare un segreto prima che lo trovi, in partenza sono spenti: si accendono con "Segreti".
+## For developers
 
-I pavimenti che uccidono Lara appena li tocca sono rossi: la lava, ma anche altro, come le rapide della Gola di Madubu. Quelli con i puntoni,
-che la uccidono se ci cade sopra, sono viola. Si spengono con "Pericoli".
+<details>
+<summary><b>Building</b></summary>
 
-La T segna i puntoni e le altre trappole fisse: lame, lanciadardi, porte che si chiudono di colpo, ventole, seghe, trampolini, pavimenti e
-soffitti che crollano, ghiaccioli, campi elettrici, mine. È sul pavimento sotto la trappola; quella dei rulli chiodati copre tutto il loro
-percorso. Sparisce quando la trappola è consumata, per esempio un pavimento già crollato, o quando una leva o altro la spegne; se si
-riaccende, torna. Resta sulle trappole che scattano all'arrivo di Lara e su quelle che si fermano solo mentre lei è lontana. Massi, muri
-chiodati che avanzano e altre cose che si spostano non ce l'hanno. Anche la T si spegne con "Pericoli".
+All you need is PowerShell 7.
 
-Le botole sono una cornice chiara finché sono chiuse, e allora ci si cammina sopra come su ogni pavimento, verde quando sono aperte. Il
-simbolo in mezzo dice che cosa le apre.
+    .\build.ps1          # makes map.dll in dist\1\mods, dist\2\mods and dist\3\mods
+    .\build.ps1 -Test    # makes it and runs the tests
 
-Gli oggetti che Lara ha visto e non ha ancora raccolto hanno un simbolo quadrato: chiavi, pezzi, armi, medikit, munizioni e torce.
-Spariscono quando li raccoglie, e compaiono anche quelli lasciati dai nemici. Si spengono con "Oggetti".
+The compiler is the one of `tr-mod-loader`, if that repository is in the folder beside this one and already has it. Otherwise it is downloaded
+into `.toolchain\` (about 180 MB, 700 on disk). It installs nothing: to get rid of it, delete the folder.
 
-Tasti, angolo, dimensione, area mostrata e distanza di vista si cambiano nella pagina "Mappa" del menu; senza menu, in
-`mods\map.ini`.
+The tests try the map on some real levels of each game (the pictures end up in `build\run-...`) and compare the floors of all the levels with those the game itself works out. The game's folder is only read. What needs the game, or `tr-mod-loader` built beside this repository, is skipped if it is not there.
 
-## La mappa e i salvataggi
+`sdk\` is a copy of the loader's. To update it, with the two repositories side by side: `.\tools\update-sdk.ps1`. A mod built with a newer SDK than
+the loader installed does not start, and the menu says so.
 
-La mappa si salva insieme alla partita. Se carichi un salvataggio, anche dopo la morte di Lara, torna com'era in quel momento, leve
-e segnalini compresi; ciò che hai visto o segnato dopo l'ultimo salvataggio si perde, come il resto. Una nuova partita o un livello ricominciato partono
-vuoti e non toccano le mappe degli altri salvataggi.
+</details>
 
-I salvataggi del gioco vengono solo letti: la mod non li apre e non li cambia mai. Le mappe sono file suoi in `mods\map`, uno per
-salvataggio. Se un salvataggio non c'è più (di solito perché ne hai fatto un altro sopra), la sua mappa viene messa da parte e
-cancellata dopo una settimana; se nel frattempo ricompare, torna anche la mappa. La pulizia si fa al primo livello di ogni avvio e dopo
-ogni salvataggio.
+<details>
+<summary><b>Translations</b></summary>
 
-I salvataggi fatti prima della 1.5 non hanno una mappa propria: usano quella che la versione precedente teneva per il livello, se
-c'è, e ne avranno una dal salvataggio successivo. Fino alla 1.7 la mappa segnava anche cose dietro porte e botole chiuse: caricando
-quei salvataggi spariscono da sole, finché Lara non le vede davvero.
+The texts are in English in the code; the translations are in `lang\`, a file for each language with lines `English = translation`. They are put into
+the DLL when building, and `build.ps1` checks that they match the code.
 
-## Lingue
+</details>
 
-È tradotta nelle 20 lingue del gioco e segue quella scelta lì, anche se la cambi mentre giochi. I nomi dei livelli sono quelli
-ufficiali, letti dai file del gioco. I testi sono in `lang\`, un file per lingua con righe `inglese = traduzione`, e finiscono
-nella DLL quando la compili. Le traduzioni non sono ancora state rilette da chi parla quelle lingue.
+<details>
+<summary><b>Publishing a version</b></summary>
 
-## Compilare
+1. Change the version in `src\map.cpp` (`TRML_MOD`), in `src\map.rc` (twice) and in this README ("Version ..."). If they differ, `build.ps1`
+   stops and says so.
+2. Try it with `.\build.ps1 -Test` and in the game: GitHub does not have the game, so there the tests that need it are skipped.
+3. Commit, and push to `main`.
 
-Serve solo PowerShell 7.
+GitHub then builds it, runs the other tests and publishes the version on the Releases page, with the tag `v<version>`, the zip of `dist` and the
+commits since the last version. A push that does not change the version publishes nothing. `.\tools\package.ps1` makes the same zip here, in `build\`.
 
-    .\build.ps1          # crea map.dll in dist\1\mods, dist\2\mods e dist\3\mods
-    .\build.ps1 -Test    # la crea ed esegue le prove
+</details>
 
-Il compilatore è quello di `tr-mod-loader`, se quella repository è nella cartella accanto e l'ha già scaricato; altrimenti
-viene scaricato in `.toolchain\` (circa 180 MB, 700 su disco). Non installa nulla: per toglierlo basta cancellare la cartella.
-
-Le prove lavorano su copie in `build\run-...`; la cartella del gioco viene solo letta. Se il gioco c'è, la mappa viene provata
-su alcuni livelli veri di ogni gioco (le immagini finiscono in `build\run-...\map-1-LEVEL1`, `map-2-WALL`,
-`map-3-JUNGLE`...) e i pavimenti di tutti i livelli vengono confrontati con quelli che calcola il gioco.
-Se c'è anche il loader compilato, la mod viene caricata lì dentro. Quello che manca viene saltato.
-
-In `dist` c'è una cartella per gioco, come nel gioco. Oggi la DLL è la stessa nelle tre: riconosce da sola in quale gioco si
-trova. Se un giorno servisse una versione dedicata a uno solo, il suo posto c'è già.
-
-`sdk\` è una copia di quella del loader, così la mod si compila da sola. Per aggiornarla, con le due repository affiancate:
-`.\tools\update-sdk.ps1`. Una mod compilata con un SDK più nuovo del loader installato non parte, e il menu lo dice.
-
-## Pubblicare una versione
-
-1. Cambia la versione in `src\map.cpp` (`TRML_MOD`), in `src\map.rc` (due volte) e in questo README ("Versione ..."): se non coincidono, `build.ps1` si ferma e lo dice.
-2. Prova con `.\build.ps1 -Test` e nel gioco: su GitHub il gioco non c'è, e le prove che ne hanno bisogno vengono saltate.
-3. Fai il commit e il push su `main`.
-
-GitHub compila, esegue le altre prove e pubblica la versione tra le [Release](../../releases), con il tag `v<versione>`, lo zip di
-`dist` e l'elenco dei commit dalla versione precedente. Un push che non cambia la versione non pubblica nulla. Il lavoro è in
-[release.yml](.github/workflows/release.yml); lo stesso zip si fa qui con `.\tools\package.ps1`, che lo mette in `build\`.
-
-## Cartelle
+<details>
+<summary><b>Folders</b></summary>
 
 | | |
 |---|---|
-| `src` | la mod; gli indirizzi dei giochi sono in `games.h` |
-| `lang` | le traduzioni |
-| `sdk` | l'interfaccia con il loader |
-| `tests` | le prove |
-| `tools` | il compilatore, il controllo delle traduzioni, la versione e lo zip, `update-sdk.ps1` |
+| `src` | the mod; the addresses of the games are in `games.h` |
+| `lang` | the translations |
+| `sdk` | the interface with the loader |
+| `tests` | the tests |
+| `tools` | the compiler, the check of the translations, the version and the zip, `update-sdk.ps1` |
+| `docs` | the pictures of this page |
 
-## Crediti
+</details>
 
-L'ispirazione viene da [Tomb Raider Remastered Remastered](https://github.com/linerec/tr1-remastered-remastered) di
-[linerec](https://github.com/linerec): da lì arrivano la mappa e la minimappa, che qui sono diventate una mod a sé, e gli indirizzi di Tomb Raider I.
-Grazie per averlo pubblicato come progetto open source.
+## Credits
 
-## Licenza
+This project was inspired by [Tomb Raider Remastered Remastered](https://github.com/linerec/tr1-remastered-remastered) by
+[linerec](https://github.com/linerec): the map and the minimap, which here became a mod of their own, and the addresses of Tomb Raider I come
+from there. Thank you for publishing it as open source!
 
-MIT. La mappa e gli indirizzi del gioco derivano da Tomb Raider Remastered Remastered di linerec (MIT).
+## Licence
+
+[MIT](LICENSE). Not affiliated with or endorsed by the publishers and developers of the game.
