@@ -178,7 +178,7 @@ struct Currents {
     int box_count = 0;
 };
 // Where a swimmer at (x, z), in box `box`, is pushed to at first on her way to camera `camera`, as the game works it out: from box to box.
-// False when there is no way.
+// False when there is no way. (Here only for the tests, which compare it with the game.)
 bool current_target(const Currents& c, int x, int z, int box, int camera, int* to_x, int* to_z);
 // Reads which floors give a secret and which kill, the currents and what can be climbed, from the floor data and the spikes among the items:
 // once a level, and again when a flip map swaps its rooms.
@@ -217,15 +217,13 @@ int room_above(const Room& r, int idx, int fx, int fz);
 // The sector at world (x, y, z) starting from room *room, found the way the game's GetFloor does: through openings in
 // the walls, then down through holes in the floor while y is below it, or up through the ceiling while above it.
 bool locate(const Level& L, int x, int y, int z, int* room, int* idx);
-// Marks what Lara sees around her feet at (x, y, z) in `room` as explored, out to `radius` units: 36 rays, each going
+// Marks what Lara sees around her feet at (x, y, z) in `room` as explored, out to `radius` units: rays all round, each going
 // on until a wall, a floor above her eyes or a ceiling below them. Returns how many sectors were new.
-int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>* marked = nullptr);
-// (marked: if given, gets room * 65536 + sector index of every sector newly marked.)
+int reveal(Level& L, int x, int y, int z, int room, int radius);
 
 // Reads the level's markers into out->marks: the keyholes, puzzle slots, levers, doors and hatches in the rooms' item
 // lists (`count` ROOM structs at `rooms`, the items `items`, games.h ITEM_STRIDE apart), and from every trigger in the
-// floor data `fd` what opens each door and hatch. found / used of a marker for the same item already in out->marks are
-// kept. The live state (done, have, hidden, start_state) is the caller's.
+// floor data `fd` what opens each door and hatch. The live state (done, have, hidden, start_state) is the caller's.
 void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8_t* items, Level* out);
 // Reads what lies about to be picked up, the vehicles and the blocks into out->marks, after the others, and the slabs, traps (not those that
 // have been switched off) and bridges: what is in the rooms' item lists now, so
@@ -244,8 +242,8 @@ bool floor_between(const Level& L, int x0, int y0, int z0, int x1, int y1, int z
 void clear_seen(Level& L);
 int count_seen(const Level& L);
 // The seen bits and the markers found / used as a file, and back. load_seen refuses a file of another level (number,
-// hash, room count); a room whose grid size differs is skipped, a marker whose item is now another kind of thing too.
-// Files of version 1 (no markers) still load. The pins come last, if there are any: versions of the mod without them do not look there.
+// hash, room count) or version; a room whose grid size differs is skipped, a marker whose item is now another kind of thing too. When
+// it returns false, L can have half of the file.
 std::vector<uint8_t> save_seen(const Level& L, const std::vector<Pin>& pins = {});
 bool load_seen(Level& L, const uint8_t* data, size_t n, std::vector<Pin>* pins = nullptr);
 
@@ -267,7 +265,6 @@ struct View {
     bool letters = true;         // draw the S, the T and the arrows
     bool climbs = false;         // rungs along the walls she can climb, bars where they are on the ceiling
     double turn = 0.0;           // the picture will be turned by this (minimap()): so that an S stays upright
-    uint32_t now_ms = 0;         // the clock, for the ping of a marker just found
 };
 // Draws the map into pix (w x h premultiplied BGRA, top-down), background included: north (+z) up, east (+x) right.
 void paint(const Level& L, const View& v, uint32_t* pix);
@@ -300,8 +297,6 @@ void cross(uint32_t* pix, int w, int h, double cx, double cy, double size);
 void mark_icon(uint32_t* pix, int w, int h, double cx, double cy, double s, const Mark& m, float alpha = 1.f);
 // True while some marker's ping is still going (`now_ms`): the minimap keeps drawing until it ends.
 bool marks_pinging(const Level& L, uint32_t now_ms, const Show& show);
-// Lara's arrow with its glow (the minimap draws it again over the markers).
-void lara_arrow(uint32_t* pix, int w, int h, double cx, double cy, double yaw, double size);
 // The minimap: `src`, a d x d picture from paint() (north up, her in the middle, d >= size), turned so that the world
 // direction `rot` is up (radians, 0 = north, clockwise), into a round size x size picture `out` with a rim, a dark
 // spot on the rim where north is (for an "N") and her arrow in the middle facing `yaw` (radians, 0 = north).

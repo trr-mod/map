@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "saves.h"
@@ -81,6 +82,12 @@ std::wstring file_path(const trmap::Level& l) {
     return g_folder + b;
 }
 
+// For the log. (The names of our files are plain letters; the folder can have any, and the log would lose the whole line.)
+std::string file_name(const std::wstring& path) {
+    const std::wstring name = path.substr(path.find_last_of(L'\\') + 1);
+    return {name.begin(), name.end()};
+}
+
 void write(const std::wstring& path, const trmap::Level& l) {
     static bool told = false;
     const std::vector<uint8_t> data = trmap::save_seen(l, *now().pins);
@@ -91,11 +98,14 @@ void write(const std::wstring& path, const trmap::Level& l) {
     bool ok = f != INVALID_HANDLE_VALUE;
     if (ok) {
         ok = WriteFile(f, data.data(), static_cast<DWORD>(data.size()), &wrote, nullptr) && wrote == data.size();
-        CloseHandle(f);
+        ok = CloseHandle(f) && ok;
         ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
-    if (!ok && !told) trml::log("%ls cannot be written (%lu): what she has seen is not kept", path.c_str(), GetLastError());
-    told |= !ok;
+    if (ok) return;
+    const DWORD error = GetLastError();
+    if (f != INVALID_HANDLE_VALUE) DeleteFileW(tmp.c_str());
+    if (!told) trml::log("%s cannot be written (%lu): what she has seen is not kept", file_name(path).c_str(), error);
+    told = true;
 }
 
 void save() {
@@ -116,7 +126,10 @@ bool load(const std::wstring& path, trmap::Level& l, std::vector<trmap::Pin>* pi
     }
     CloseHandle(f);
     const bool ok = !data.empty() && trmap::load_seen(l, data.data(), data.size(), pins);
-    if (!ok) trml::log("%ls does not fit this level: it starts empty", path.c_str());
+    if (!ok) {
+        trmap::clear_seen(l);            // (a file cut short: not half of it)
+        trml::log("%s does not fit this level: it starts empty", file_name(path).c_str());
+    }
     return ok;
 }
 
@@ -253,14 +266,12 @@ bool read_items(trmap::Level& l) {
 
 int save_number() { return game<int32_t>(tomb::now->save_data + tomb::SAVE_NUMBER); }
 
-// What the map was when the save was made that has just been loaded. A save from before the mod did that, or from another PC, has no
-// map: then what the level's file has, if there is one. Says where it is from; null: from nowhere.
+// What the map was when the save was made that has just been loaded; without the saves, what the level's file has. Says where it is from;
+// null: from nowhere (a save from before the mod, or from another PC, has no map).
 const char* restore(trmap::Level& l, int timer, std::vector<trmap::Pin>* pins) {
-    if (g_tied) {
-        const std::wstring path = saves::find(g_folder, {save_number(), timer});
-        if (!path.empty() && load(path, l, pins)) return "from its saved game";
-    }
-    return load(file_path(l), l, pins) ? "from its file" : nullptr;
+    if (!g_tied) return load(file_path(l), l, pins) ? "from its file" : nullptr;
+    const std::wstring path = saves::find(g_folder, {save_number(), timer});
+    return !path.empty() && load(path, l, pins) ? "from its saved game" : nullptr;
 }
 
 // Puts aside the maps of the saves that are no more. The game has all its saves in memory; they are only looked at.
@@ -353,8 +364,10 @@ void tick(int radius) {
     }
     // A save of the same level loaded: another number than the last one, or (she died) the clock goes back.
     const bool reloaded = g_tied && timer >= kFreshTicks && (save_number() != g_save || timer < g_timer);
+    // Started again from its beginning, in the same memory: everything is as at first, also what a flip map or a trapdoor had changed.
+    const bool again = timer < g_timer && timer < kFreshTicks;
 
-    if (rooms != g_rooms || count != g_room_count || number != g_number || reloaded) {
+    if (rooms != g_rooms || count != g_room_count || number != g_number || reloaded || again) {
         if (g_dirty) save();
         g_rooms = rooms;
         g_room_count = count;
@@ -375,7 +388,7 @@ void tick(int radius) {
             g_level = std::move(l);
             update_marks(g_level);       // (first: things are not found through a shut trapdoor)
             if (from) trmap::find_marks(g_level, 0);
-            if (fresh) save();           // (an older game's file must not come back with a save of this one)
+            if (fresh) save();           // (what an earlier game has in the level's file must not come back)
         } else {
             trml::log("level %d: its %d rooms cannot be read: no map here", number, count);
             g_level = {};
@@ -384,13 +397,6 @@ void tick(int radius) {
         g_since = GetTickCount64();
         g_look = changed = true;
         g_refresh_ticks = g_marks_ticks = 0;
-        g_watched.clear();
-    } else if (timer < g_timer && timer < kFreshTicks) {
-        trmap::clear_seen(g_level);
-        publish(std::vector<trmap::Pin>());
-        trml::log("level %d: started again, its map is empty", number);
-        save();
-        g_look = changed = true;
         g_watched.clear();
     } else if (flip != g_flip || ++g_refresh_ticks >= kRefreshTicks) {
         // Doors open and shut (a shut one's sectors are walls), blocks get pushed, a flip map changes whole rooms.

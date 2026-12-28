@@ -428,7 +428,7 @@ bool mod_init(trml::Mod& mod) {
     mod.button("open", "Open the map", "Open",
                {.desc = "In a level. Handy with the controller.",
                 .pressed = [] { if (map_ready()) trml::show("map"); }});
-    reveal = mod.slider("reveal", "View range (blocks)", {1, 8, 1, 0, ""}, 3,
+    reveal = mod.slider("reveal", "View range (blocks)", {1, 20, 1, 0, ""}, 6,
                         {.desc = "How much floor around her goes on the map. Walls, high floors and low ceilings stop her view."});
     marks_on = mod.toggle("marks", "Markers", true,
                           {.desc = "Keyholes, puzzle slots, levers and doors, once she has seen them. What is ready to use glows."});

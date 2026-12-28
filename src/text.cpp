@@ -3,7 +3,6 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
@@ -87,7 +86,6 @@ void draw_text(const Picture& p, const char* utf8, Face face, int px, int x, int
     TextOutW(g_dc, m, m, s.c_str(), static_cast<int>(s.size()));
     GdiFlush();
     if (align == ALIGN_CENTRE) x -= size.cx / 2;
-    else if (align == ALIGN_RIGHT) x -= size.cx;
     x -= m;
     y -= h / 2;
     const uint32_t rgb[2] = {0, colour};

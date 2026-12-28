@@ -7,7 +7,6 @@
 #include <cstring>
 #include <initializer_list>
 
-
 namespace trmap {
 
 namespace {
@@ -293,7 +292,11 @@ bool locate(const Level& L, int x, int y, int z, int* room, int* idx) {
     return true;
 }
 
-int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>* marked) {
+// How many rays: the farther she sees, the more, or they would leave out floors between them (at the end they are less than half a block apart).
+// A multiple of 8, so that some go along the diagonals.
+static int rays(int radius) { return std::max(3, radius / kSector) * 16; }
+
+int reveal(Level& L, int x, int y, int z, int room, int radius) {
     if (room < 0 || room >= static_cast<int>(L.rooms.size())) return 0;
     const int probe = y - kClick;   // just above her feet: the game's own floor lookups go from her body too
     int r0 = room, k0 = 0;
@@ -303,28 +306,42 @@ int reveal(Level& L, int x, int y, int z, int room, int radius, std::vector<int>
     int eye = y - 700;
     const int over = L.rooms[r0].ceil[k0] * kClick + 128;
     if (L.rooms[r0].floor[k0] != kWall && eye < over) eye = over < y ? over : y;
-    int added = 0;
-    for (int a = 0; a < 36; ++a) {
-        const double th = a * (2.0 * kPi / 36.0);
-        const double sx = std::sin(th), sz = std::cos(th);
-        int r = r0;
+    int added = 0, r = r0;
+    // A ray comes to (px, pz): the floor there is seen. false: it goes no further.
+    const auto enter = [&](int px, int pz) {
+        // Level sight goes from room to room through openings in the walls only. A hole in a step before her, or in a low ceiling, is
+        // seen from this side of it: what is in the room below or above is behind the step.
+        int rr = r, k = engine_index(L.rooms[r], px, pz);
+        if (L.rooms[r].door[k] >= 0 && !locate(L, px, probe, pz, &rr, &k)) return false;
+        Room& R = L.rooms[rr];
+        if (R.floor[k] == kWall) return false;
+        r = rr;
+        if (!R.seen[k]) {
+            R.seen[k] = 1;
+            ++added;
+        }
+        return floor_y(R, k, px - R.x, pz - R.z) >= eye      // (a floor above her eyes: its edge, not past it)
+               && R.ceil[k] * kClick <= eye;                 // (a ceiling below her eyes)
+    };
+    const auto sector = [](double v) { return static_cast<int>(std::floor(v / kSector)); };
+    const int n = rays(radius);
+    for (int a = 0; a < n; ++a) {
+        const double th = a * (2.0 * kPi / n), sx = std::sin(th), sz = std::cos(th);
+        r = r0;
+        int lx = x, lz = z;                                  // where it was a step before
         for (int d = 0; d <= radius; d += kClick) {
             const int px = x + static_cast<int>(std::lround(sx * d));
             const int pz = z + static_cast<int>(std::lround(sz * d));
-            // Level sight goes from room to room through openings in the walls only. A hole in a step before her, or in a low ceiling, is
-            // seen from this side of it: what is in the room below or above is behind the step.
-            int rr = r, k = engine_index(L.rooms[r], px, pz);
-            if (L.rooms[r].door[k] >= 0 && !locate(L, px, probe, pz, &rr, &k)) break;
-            Room& R = L.rooms[rr];
-            if (R.floor[k] == kWall) break;
-            r = rr;
-            if (!R.seen[k]) {
-                R.seen[k] = 1;
-                ++added;
-                if (marked) marked->push_back(rr * 65536 + k);
+            // A step across a corner goes through a third sector: without it she would see between two walls that only touch there.
+            if (const int cx = sector(px), cz = sector(pz), ox = sector(lx), oz = sector(lz); cx != ox && cz != oz) {
+                const double to_x = (std::max(cx, ox) * kSector - lx) / double(px - lx), to_z = (std::max(cz, oz) * kSector - lz) / double(pz - lz);
+                const int mx = (to_x < to_z ? cx : ox) * kSector, mz = (to_x < to_z ? oz : cz) * kSector;
+                const double half = (to_x + to_z) / 2;
+                if (!enter(std::clamp(lx + static_cast<int>((px - lx) * half), mx, mx + kSector - 1), std::clamp(lz + static_cast<int>((pz - lz) * half), mz, mz + kSector - 1))) break;
             }
-            if (floor_y(R, k, px - R.x, pz - R.z) < eye) break;   // a floor above her eyes: its edge, not past it
-            if (R.ceil[k] * kClick > eye) break;                  // a ceiling below her eyes
+            if (!enter(px, pz)) break;
+            lx = px;
+            lz = pz;
         }
     }
     return added;
@@ -508,13 +525,6 @@ void read_marks(const uint8_t* rooms, int count, const uint16_t* fd, const uint8
             });
         }
     }
-    for (Mark& m : next)
-        for (const Mark& o : out->marks)
-            if (o.item == m.item && o.kind == m.kind) {
-                m.found = o.found;
-                m.used = o.used;
-                m.found_ms = o.found_ms;
-            }
     out->marks.swap(next);
 }
 
@@ -1119,9 +1129,9 @@ int count_seen(const Level& L) {
 }
 
 // File: "TRRM", version 3, level number, level hash, room count (each uint32), then for every room uint16 nx, uint16
-// nz and its seen bits (index k at byte k / 8, bit k % 8); then (from version 2) uint32 marker count and for each marker
-// uint16 item, uint16 object (as read with the level), uint8 bits (1 found, 2 used). Up to version 2 things were found through floors
-// and shut trapdoors as well: of those files only what they say of doors and trapdoors counts, find_marks finds the others again.
+// nz and its seen bits (index k at byte k / 8, bit k % 8); then uint32 marker count and for each marker uint16 item, uint16
+// object (as read with the level), uint8 bits (1 found, 2 used); then, if there are any, the pins: uint32 count and for each
+// int32 x, y, z, uint8 kind.
 namespace {
 constexpr uint32_t kMagic = 0x4D525254;   // "TRRM"
 constexpr uint32_t kVersion = 3;
@@ -1171,8 +1181,7 @@ bool load_seen(Level& L, const uint8_t* data, size_t n, std::vector<Pin>* pins) 
         for (int b = 0; b < 4; ++b) x |= static_cast<uint32_t>(data[off + b]) << (8 * b);
         return x;
     };
-    if (!data || n < 20 || get32(0) != kMagic || get32(4) < 1 || get32(4) > kVersion) return false;
-    const uint32_t version = get32(4);
+    if (!data || n < 20 || get32(0) != kMagic || get32(4) != kVersion) return false;
     if (get32(8) != static_cast<uint32_t>(L.number) || get32(12) != L.hash || get32(16) != L.rooms.size()) return false;
     size_t off = 20;
     for (Room& R : L.rooms) {
@@ -1185,7 +1194,6 @@ bool load_seen(Level& L, const uint8_t* data, size_t n, std::vector<Pin>* pins) 
             for (int k = 0; k < R.sectors(); ++k) R.seen[k] = (data[off + k / 8] >> (k % 8)) & 1;
         off += bytes;
     }
-    if (version < 2) return true;
     if (off + 4 > n) return false;
     const uint32_t marks = get32(off);
     off += 4;
@@ -1196,7 +1204,7 @@ bool load_seen(Level& L, const uint8_t* data, size_t n, std::vector<Pin>* pins) 
         const int kind = mark_kind(object, nullptr);
         for (Mark& m : L.marks)
             if (m.item == item && m.kind == kind) {
-                m.found = (data[off + 4] & 1) != 0 && (version >= 3 || kind == kMarkDoor || kind == kMarkHatch);
+                m.found = (data[off + 4] & 1) != 0;
                 m.used = (data[off + 4] & 2) != 0;
                 m.found_ms = 0;
             }
@@ -1255,7 +1263,7 @@ constexpr int kStorey = 1280;
 float layer_alpha(int dist, bool alone) {
     if (dist <= kStorey) return 1.f;
     if (alone) return 0.13f;
-    return clampf(1.f - (dist - 1280) / 4096.f * 0.75f, 0.25f, 1.f);
+    return clampf(1.f - (dist - kStorey) / 4096.f * 0.75f, 0.25f, 1.f);
 }
 
 // Brightness of a floor `up` units above her feet (negative: below): higher floors lighter, as seen from above.
@@ -1413,11 +1421,6 @@ void arrow(uint32_t* pix, int w, int h, double cx, double cy, double yaw, double
     shape(size, body);
     poly(pix, w, h, outline, 4, 0.06f, 0.05f, 0.04f, 0.85f);
     poly(pix, w, h, body, 4, r, g, b, 1.f);
-}
-
-void lara_arrow(uint32_t* pix, int w, int h, double cx, double cy, double yaw, double size) {
-    glow(pix, w, h, cx, cy, size * 1.25, 1.f, 0.62f, 0.18f, 0.35f);
-    arrow(pix, w, h, cx, cy, yaw, size, 1.f, 0.66f, 0.20f);
 }
 
 // ---- markers ----
@@ -1988,7 +1991,6 @@ MarkView mark_view(const View& v) {
     mv.lara_y = v.storey ? v.from_y : v.lara ? v.lara_y : 0;
     mv.storey = v.storey;
     mv.icon = clampf(static_cast<float>(kSector * v.ppu * 0.30), 7.f, 13.f);
-    mv.now_ms = v.now_ms;
     return mv;
 }
 

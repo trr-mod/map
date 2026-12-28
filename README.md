@@ -40,11 +40,11 @@ You need [TR Mod Loader](../../../tr-mod-loader) **1.0.0 or later** first. Then,
 |---|---|---|
 | Open and close | M (also Esc to close) | *Open the map* in the menu, or a button you choose there; B to close |
 | Move | drag, W A S D or arrows | left stick |
-| Zoom | wheel, + / - | LT / RT |
+| Zoom | wheel, + / - or E / Q | LT / RT |
 | Go up or down a storey | Page Up / Page Down, or Shift + wheel | RB / LB |
-| Back to Lara | right click or Space | A |
+| Back to Lara | right click, Space or C | A |
 | Put a pin, or change its symbol | P or Enter | X |
-| Remove a pin | Delete | Y |
+| Remove a pin | Delete or Backspace | Y |
 
 The level stands still while the map is open.
 
@@ -97,9 +97,10 @@ Light lines are walls, dark lines are changes of height. The higher a floor, the
 - **Enemies and allies** are those that Lara or the camera has in sight, up to 20 blocks away: not behind a wall or a shut door, and not those
   that have not woken up yet, such as statues that come to life. They stay for one second after they go out of sight.
 - **Allies** are the monks of II, until Lara hurts one. In III they are the soldiers of Crash Site, the prisoners and the guards with
-  flamethrowers, each until she hurts them (the guards are enemies in Meteorite Cavern and in New Game+), and Winston. There are none in I.
+  flamethrowers, each until she hurts them (the guards are enemies in Meteorite Cavern and in New Game+). Winston is one in both. There are none
+  in I.
 - **Traps**: the T is on the floor below the trap and goes away when it is spent, or while something switches it off. Boulders, advancing walls
-  and other things that move do not have one.
+  and other things that move do not have one. *Dangers* switches off these signs too, with the red and purple floors.
 - **One sign for each floor**: first the S, then the T, then the arrow. *Letters and arrows* hides them all and leaves the colours.
 - **Bridges** show when Lara is as high as they are or higher; from below you see what is under them.
 - **Water in I** is always dark blue, because there Lara also swims in shallow water.
@@ -113,7 +114,7 @@ The map is kept with each saved game. When you load one, also after Lara's death
 seen since the last save is lost, like everything else. A new game, or a level started again, begins with an empty map and leaves the others alone.
 
 **Your saved games are only read, never changed.** The maps are files of the mod's own, in `mods\map`, one for each saved game. If a saved game is
-gone, its map is put aside and deleted after a week.
+gone, its map is put aside and deleted after 90 days.
 
 ## Languages
 

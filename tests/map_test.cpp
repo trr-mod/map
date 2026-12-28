@@ -66,7 +66,8 @@ static void build_level() {
     memset(g_rooms, 0, sizeof g_rooms);
     // floor data: [1] flat tilt (not last), [3] door to room 1 (last); [5] door to room 0; [7] tilt x = 2 (last)
     const uint16_t fd[16] = {0, 0x0002, 0x0000, 0x8001, 1, 0x8001, 0, 0x8002, 0x0002, 0, 0, 0, 0, 0, 0, 0};
-    memcpy(g_fd, fd, sizeof g_fd);
+    memset(g_fd, 0, sizeof g_fd);
+    memcpy(g_fd, fd, sizeof fd);
     for (int r = 0; r < 4; ++r) {
         uint8_t* R = g_rooms + r * tomb::ROOM_SIZE;
         g_sec[r].assign(static_cast<size_t>(kNx[r]) * kNz[r] * tomb::SECTOR_STRIDE, 0);
@@ -200,6 +201,36 @@ static void core_tests() {
         trmap::clear_seen(T);
         trmap::reveal(T, wx(2, 1), 2048, wz(3), 2, 3072);
         check(seen(T, 2, 2, 3) && trmap::count_seen(T) > 3 && !seen(T, 1, 2, 3), "from below: not the room above");
+    }
+
+    // In the middle of a great empty hall: every floor there is as far as she sees, none left out, and nothing beyond.
+    for (const int blocks : {1, 3, 6, 8, 13, 20}) {
+        constexpr int SIDE = 47, MIDDLE = SIDE / 2;
+        trmap::Level T;
+        T.rooms.resize(1);
+        trmap::Room& R = T.rooms[0];
+        const size_t all = SIDE * SIDE;
+        R.nx = R.nz = SIDE;
+        R.floor.assign(all, 0), R.ceil.assign(all, -16), R.tilt_x.assign(all, 0), R.tilt_z.assign(all, 0);
+        R.pit.assign(all, trmap::kNoRoom), R.sky.assign(all, trmap::kNoRoom), R.door.assign(all, -1), R.seen.assign(all, 0), R.shape.assign(all, -1);
+        trmap::reveal(T, MIDDLE * 1024 + 300, 0, MIDDLE * 1024 + 700, 0, blocks * 1024);
+        int missed = 0, beyond = 0;
+        for (int xi = 0; xi < SIDE; ++xi)
+            for (int zi = 0; zi < SIDE; ++zi) {
+                const double away = std::hypot(xi * 1024 + 512 - (MIDDLE * 1024 + 300), zi * 1024 + 512 - (MIDDLE * 1024 + 700));
+                missed += away <= (blocks - 0.5) * 1024 && !R.seen[static_cast<size_t>(zi + xi * SIDE)];
+                beyond += away > (blocks + 0.75) * 1024 && R.seen[static_cast<size_t>(zi + xi * SIDE)];
+            }
+        check(!missed && !beyond, "a great hall: all the floors around her, as far as she sees");
+        // A wall across it, of blocks that touch only at their corners: nothing of what is behind.
+        std::fill(R.seen.begin(), R.seen.end(), static_cast<uint8_t>(0));
+        for (int xi = 0; xi < SIDE; ++xi)
+            if (const int zi = SIDE + 1 - xi; zi < SIDE) R.floor[static_cast<size_t>(zi + xi * SIDE)] = trmap::kWall;
+        int behind = 0;
+        for (const int from : {300, 512, 1000}) trmap::reveal(T, MIDDLE * 1024 + from, 0, MIDDLE * 1024 + 700, 0, blocks * 1024);
+        for (int xi = 0; xi < SIDE; ++xi)
+            for (int zi = SIDE + 2 - xi; zi < SIDE; ++zi) behind += zi >= 0 && R.seen[static_cast<size_t>(zi + xi * SIDE)];
+        check(!behind && R.seen[MIDDLE + MIDDLE * SIDE], "a wall of blocks that touch at their corners: nothing behind it");
     }
 
     printf("5. Where she walks, slides, wades and swims\n");
@@ -449,9 +480,11 @@ static int fake_box(const TrmlFrame* f, const TrmlRect* r, int32_t, int32_t) {
 extern "C" const TrmlModInfo* trml_mod_info(void);
 extern "C" int trml_mod_init(const TrmlHost*, TrmlMod*);
 
+static std::string g_logged;                              // all that the mod has written in the log
+
 static const TrmlHost kHost = {
     sizeof(TrmlHost), TRML_API,
-    [](TrmlMod*, const char* t) { printf("    log: %s\n", t); },
+    [](TrmlMod*, const char* t) { printf("    log: %s\n", t); (g_logged += t) += '\n'; },
     [](TrmlMod*, const char*, const char*, int32_t) { return 1; },
     [](TrmlMod*, const TrmlRow* r) {
         if (r->kind != TRML_HEADING) CHECK(g_rows.insert({r->id, {*r, r->value}}).second);
@@ -719,12 +752,6 @@ static void mod_tests() {
     stand(0, wx(0, 5), 0, wz(3));
     ticks();
     check(mark(0).found && mark(3).found && mark(2).used, "loaded again: found and used are back");
-    std::vector<uint8_t> f = trmap::save_seen(view());
-    trmap::Level W = view();
-    for (trmap::Mark& m : W.marks) m.found = false;
-    f.resize(f.size() - 4 - 5 * W.marks.size());
-    f[4] = 1;
-    check(trmap::load_seen(W, f.data(), f.size()) && !W.marks[0].found, "a file of version 1 (no markers) still loads");
 
     // The big map: moved, zoomed, centred, and drawn only when something has changed.
     Shown big("map");
@@ -1960,20 +1987,13 @@ static void shut_tests() {
     ticks(20);
     check(seen(view(), 1, 2, 3) && seen(view(), 1, 2, 4) && !mark(1).found && !mark(2).found, "a shut trapdoor: nothing under either of its blocks");
     check(!mark(3).found, "nor under the floor");
-    {   // What earlier versions had found through it is dropped; the doors stay.
+    {
         trmap::Level L = view(), M = L;
         for (trmap::Mark& m : L.marks) m.found = m.used = true;
         std::vector<uint8_t> f = trmap::save_seen(L);
-        const auto after = [&](int i) {
-            for (const trmap::Mark& m : M.marks)
-                if (m.item == i) return m;
-            return trmap::Mark();
-        };
-        check(trmap::load_seen(M, f.data(), f.size()) && after(3).found, "a map of this version: as it was saved");
+        check(trmap::load_seen(M, f.data(), f.size()) && std::all_of(M.marks.begin(), M.marks.end(), [](const trmap::Mark& m) { return m.found && m.used; }), "a map: as it was saved");
         f[4] = 2;
-        check(trmap::load_seen(M, f.data(), f.size()) && !after(3).found && !after(1).found && after(5).found && after(4).used, "of an earlier one: found again");
-        trmap::find_marks(M, 0);
-        check(after(4).found && after(6).found && !after(1).found && !after(3).found, "but only what she has seen");
+        check(!trmap::load_seen(M, f.data(), f.size()), "of another version of the file: refused");
     }
     put<int16_t>(item(0), tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
     ticks(10);
@@ -2000,6 +2020,34 @@ static void shut_tests() {
     stand(2, wx(2, 1), 1024, wz(3));
     ticks(20);
     check(mark(1).found && !mark(6).found, "nor through it from below");
+
+    // Started again from its beginning, in the same memory: a flip map and a trapdoor are as at first, at once.
+    begin(12, hatch, 0);
+    const uint16_t deadly = 0x8005;
+    memcpy(g_fd + 9, &deadly, sizeof deadly);
+    set_sector(1, 3, 3, 0, -16, 255, 255, 9);           // (not in its twin)
+    std::vector<uint8_t> first(g_rooms, g_rooms + sizeof g_rooms);
+    stand(1, wx(1, 1), 0, wz(3));
+    ticks(20);
+    const int k = 3 + 3 * 7, there_first = trmap::count_seen(view());
+    check(view().rooms[1].danger[k] == trmap::kDeadly && !mark(1).found, "a floor that kills, a shut trapdoor");
+    uint8_t* const a = g_rooms + tomb::ROOM_SIZE, * const b = g_rooms + 3 * tomb::ROOM_SIZE;
+    std::swap_ranges(a, a + tomb::ROOM_SIZE, b);        // as FlipMap leaves them
+    put<int16_t>(a, tomb::ROOM_FLIPPED, 3);
+    put<int16_t>(b, tomb::ROOM_FLIPPED, -1);
+    std::swap_ranges(a + tomb::ROOM_ITEM_LIST, a + tomb::ROOM_ITEM_LIST + 2, b + tomb::ROOM_ITEM_LIST);
+    put<int32_t>(g_base, tomb::now->flip_status, 1);
+    put<int16_t>(item(0), tomb::ITEM_STATE, tomb::DOOR_STATE_OPEN);
+    ticks(20);
+    check(view().rooms[1].danger[k] != trmap::kDeadly && view().rooms[3].twin && mark(0).done && mark(1).found, "the flip map: another floor there; the trapdoor opens, and she sees under it");
+    std::copy(first.begin(), first.end(), g_rooms);
+    put<int16_t>(item(0), tomb::ITEM_STATE, 0);
+    put<int32_t>(g_base, tomb::now->flip_status, 0);
+    g_timer = 0;
+    ticks();
+    check(view().rooms[1].danger[k] == trmap::kDeadly && !mark(0).done && !mark(1).found && trmap::count_seen(view()) == there_first, "started again: as when it began, from the first moment");
+    ticks(100);
+    check(view().rooms[1].danger[k] == trmap::kDeadly && !mark(1).found, "and so it stays");
 }
 
 // ---- the map and the saved games ----
@@ -2022,6 +2070,15 @@ static int game_saves(int slot) {
     return 1;
 }
 
+static std::vector<uint8_t> file_bytes(const std::wstring& path) {
+    std::vector<uint8_t> b(1 << 20);
+    const HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    DWORD got = 0;
+    CHECK(f != INVALID_HANDLE_VALUE && ReadFile(f, b.data(), static_cast<DWORD>(b.size()), &got, nullptr) && got < b.size());
+    CloseHandle(f);
+    b.resize(got);
+    return b;
+}
 static bool there(const std::wstring& file) { return GetFileAttributesW((L"files\\" + file).c_str()) != INVALID_FILE_ATTRIBUTES; }
 static int files_like(const wchar_t* what) {
     WIN32_FIND_DATAW d;
@@ -2152,16 +2209,31 @@ static void saves_tests() {
     check(count() == walked, "back from another level");
     check(!memcmp(g_slots.data(), slots.data(), 2 * kSlot), "the slots of the first two are as they were");
 
-    // A save without a map: what the level's file of an older version has, and that file is not changed.
-    const std::wstring older = L"files\\L01_" + [&] { wchar_t b[16]; swprintf(b, 16, L"%08X", view().hash); return std::wstring(b); }() + L".map";
-    CHECK(CopyFileW((L"files\\" + file(1)).c_str(), older.c_str(), TRUE));
+    // A save whose map is damaged, or gone.
+    const auto whole = file_bytes((L"files\\" + file(1)).c_str());
+    const auto becomes = [&](const std::wstring& name, const std::vector<uint8_t>& bytes) {
+        const HANDLE f = CreateFileW((L"files\\" + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        DWORD wrote = 0;
+        CHECK(WriteFile(f, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) && wrote == bytes.size());
+        CloseHandle(f);
+    };
+    becomes(file(1), {whole.begin(), whole.end() - 3});
+    g_logged.clear();
+    ticks(2);
+    load(1, 1);
+    check(count() == at_start && !used(), "a map cut short: nothing of it, not half");
+    check(g_logged.find("save_") != std::string::npos && g_logged.find("does not fit") != std::string::npos, "and the log says which");
+    becomes(file(1), whole);
     CHECK(DeleteFileW((L"files\\" + file(0)).c_str()));
     load(0, 1);
-    check(count() == walked, "no map of its own: the level's file");
-    CHECK(DeleteFileW(older.c_str()));
-    ticks(2);
-    load(0, 1);
-    check(count() == at_start, "none of that either: only what she sees now");
+    check(count() == at_start, "no map: only what she sees now");
+    {   // The folder of the maps is a file: nothing can be written, no matter what letters are in its name.
+        level::init(L"files\\\x{043A}\x{0430}\x{0440}\x{0442}\x{0430}");
+        CloseHandle(CreateFileW(L"files\\\x{043A}\x{0430}\x{0440}\x{0442}\x{0430}", GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        g_logged.clear();
+        check(save(6) == 1 && g_logged.find("save_") != std::string::npos && g_logged.find("cannot be written (") != std::string::npos, "it cannot be written: said in the log, and the game goes on");
+        level::init(L"files");
+    }
 
     // Saved over.
     const std::wstring gone = file(1);
@@ -2185,10 +2257,10 @@ static void saves_tests() {
     saves::tidy(d, {{1, 500}, {2, 900}}, 106);
     check(exists(two) && !exists(two + L".100"), "its save is back: so is the map");
     saves::tidy(d, {{1, 500}}, 200);
-    saves::tidy(d, {{1, 500}}, 206);
-    check(exists(two + L".200"), "six days: still there");
-    saves::tidy(d, {{1, 500}}, 207);
-    check(!exists(two + L".200") && exists(one), "a week: deleted");
+    saves::tidy(d, {{1, 500}}, 289);
+    check(exists(two + L".200"), "89 days: still there");
+    saves::tidy(d, {{1, 500}}, 290);
+    check(!exists(two + L".200") && exists(one), "90 days: deleted");
     check(exists(other) && exists(odd), "files of another name are left alone");
 }
 

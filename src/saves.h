@@ -12,7 +12,8 @@ struct Id {
     int timer = 0;             // the level's clock in it, in ticks (a number can come back once its save is gone)
 };
 
-constexpr int kKeepDays = 7;   // how long a map stays once its saved game is gone
+// How long a map stays once its saved game is gone. (Long: the saves are of one Steam account, the maps of all who play on this PC.)
+constexpr int kKeepDays = 90;
 
 std::wstring path(const std::wstring& folder, Id save);
 // The map of the save that has just been loaded: now.timer is the clock at the first tick after that. Empty: it has none.
