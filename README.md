@@ -1,12 +1,12 @@
 # TR Mod Map
 
-A map and a minimap for **Tomb Raider I-III Remastered** that fill in as Lara explores. A mod for [TR Mod Loader](../../../tr-mod-loader).
+A map and a minimap for **Tomb Raider I-III Remastered** that fill in as Lara explores. A mod for [TR Mod Loader](https://github.com/trr-mod/loader).
 
 <p align="center"><img src="docs/game.gif" width="886" alt="Lara dives and swims in Antarctica while the minimap fills in, then the map is opened, with the new and with the classic graphics side by side"></p>
 
 Version 1.0.0. For the Steam build 25209630 of the game, on Windows.
 
-**[Download](../../releases/latest)** · [Install](#install) · [Using the map](#using-the-map) · [Reading the map](#reading-the-map) · [Saved games](#the-map-and-your-saved-games)
+**[Download](https://github.com/trr-mod/map/releases/latest)** · [Install](#install) · [Using the map](#using-the-map) · [Reading the map](#reading-the-map) · [Saved games](#the-map-and-your-saved-games)
 
 ## What it does
 
@@ -22,13 +22,13 @@ Version 1.0.0. For the Steam build 25209630 of the game, on Windows.
 
 <p align="center"><img src="docs/walk.gif" width="800" alt="The map of St. Francis' Folly filling in as Lara walks"></p>
 
-<p align="center"><img src="docs/minimap.gif" width="886" alt="The minimap turning with Lara in Tibetan Foothills; the red dot is an eagle"></p>
+<p align="center"><img src="docs/minimap.gif" width="886" alt="The minimap turning with Lara in Tibetan Foothills; the red drop is an eagle"></p>
 
 ## Install
 
-You need [TR Mod Loader](../../../tr-mod-loader) **1.0.0 or later** first. Then, with the game closed:
+You need [TR Mod Loader](https://github.com/trr-mod/loader) **1.0.0 or later** first. Then, with the game closed:
 
-1. Download the zip from [Releases](../../releases/latest) and extract it anywhere but in the game's folder.
+1. Download the zip from [Releases](https://github.com/trr-mod/map/releases/latest) and extract it anywhere but in the game's folder.
 2. Copy what is in `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II, `dist\3` into `3` for III. `map.dll` ends up
    in `mods`.
 3. Start the game, press F11, open **Loader and mods** and switch on `map.dll`.
@@ -48,7 +48,8 @@ You need [TR Mod Loader](../../../tr-mod-loader) **1.0.0 or later** first. Then,
 
 The level stands still while the map is open.
 
-Keys, corner, size, area shown and how far Lara sees are in the page **Map** of the menu (F11), with a switch for each kind of sign.
+Keys, corner, size and area shown are in the page **Map** of the menu (F11), with a switch for each kind of sign. There is also how far Lara
+sees, *View range*: 6 blocks at first, up to 20.
 
 <p align="center"><img src="docs/menu.png" width="430" alt="The map's page in the menu"></p>
 
@@ -59,6 +60,8 @@ above hers, -1 the first below. The minimap always shows hers.
 **×** nothing here. Each level holds up to 100. On the minimap those with ? and ! have an arrow at the edge when they are far.
 
 ## Reading the map
+
+The legend at the bottom left names the signs on the map, levers and doors included.
 
 Light lines are walls, dark lines are changes of height. The higher a floor, the lighter it is; storeys far from Lara's fade away.
 
@@ -131,10 +134,15 @@ All you need is PowerShell 7.
     .\build.ps1          # makes map.dll in dist\1\mods, dist\2\mods and dist\3\mods
     .\build.ps1 -Test    # makes it and runs the tests
 
-The compiler is the one of `tr-mod-loader`, if that repository is in the folder beside this one and already has it. Otherwise it is downloaded
-into `.toolchain\` (about 180 MB, 700 on disk). It installs nothing: to get rid of it, delete the folder.
+The first time, the compiler is downloaded into `.toolchain\` (about 180 MB, 700 on disk). It installs nothing: to get rid of it, delete the folder.
 
-The tests try the map on some real levels of each game (the pictures end up in `build\run-...`) and compare the floors of all the levels with those the game itself works out. The game's folder is only read. What needs the game, or `tr-mod-loader` built beside this repository, is skipped if it is not there.
+The loader's repository is not needed to build. If it is beside this one, in a folder called exactly `tr-mod-loader`, its compiler is used when it
+already has it, and once it is built the tests that need it run too:
+
+    git clone https://github.com/trr-mod/loader tr-mod-loader
+
+The tests try the map on some real levels of each game (the pictures end up in `build\run-...`) and compare the floors of all the levels
+with those the game itself works out. The game's folder is only read. What needs the game is skipped if it is not there.
 
 `sdk\` is a copy of the loader's. To update it, with the two repositories side by side: `.\tools\update-sdk.ps1`. A mod built with a newer SDK than
 the loader installed does not start, and the menu says so.
