@@ -2,7 +2,7 @@
 Map = Mapa
 The places Lara has seen = Miejsca, które widziała Lara
 Map key = Klawisz mapy
-Opens and closes the map. The game stands still while it is open. = Otwiera i zamyka mapę. Gdy jest otwarta, gra stoi w miejscu.
+Opens and closes the map. The game stands still while it is open. = Otwiera i zamyka mapę. Gdy jest otwarta, gra jest wstrzymana.
 Open the map = Otwórz mapę
 Open = Otwórz
 In a level. Handy with the controller. = W trakcie poziomu. Wygodne z kontrolerem.
@@ -30,7 +30,7 @@ Those she or the camera has in sight, not behind walls and shut doors: in red th
 Enemies = Wrogowie
 Those she or the camera has in sight, not behind walls and shut doors, in red. = Ci, których widzi ona lub kamera, nie za ścianami i zamkniętymi drzwiami, na czerwono.
 Your pins = Twoje pinezki
-Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol. = Twoje własne znaki. Na otwartej mapie P stawia pinezkę na środku (X na padzie); kolejne naciśnięcie w tym miejscu zmienia symbol.
+Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol. = Twoje własne znaki. Na otwartej mapie P stawia pinezkę na środku (X na kontrolerze); kolejne naciśnięcie w tym miejscu zmienia symbol.
 Minimap = Minimapa
 Key to show or hide it = Klawisz pokazywania i ukrywania
 Corner = Róg

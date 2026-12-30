@@ -30,7 +30,7 @@ Those she or the camera has in sight, not behind walls and shut doors: in red th
 Enemies = 敌人
 Those she or the camera has in sight, not behind walls and shut doors, in red. = 劳拉或镜头能看到的敌人，以红色显示，墙壁和关闭的门后面的不显示。
 Your pins = 你的图钉
-Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol. = 你自己做的标记。打开地图后，按 P 在中央放一个图钉（手柄按 X）；在同一位置再按一次会更换符号。
+Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol. = 你自己做的标记。打开地图后，按 P 在中央放一个图钉（控制器按 X）；在同一位置再按一次会更换符号。
 Minimap = 小地图
 Key to show or hide it = 显示或隐藏的按键
 Corner = 位置

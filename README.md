@@ -1,21 +1,23 @@
-# TR Mod Map
+# TRR Mod: Map
 
-A map and a minimap for **Tomb Raider I-III Remastered** that fill in as Lara explores. A mod for [TR Mod Loader](https://github.com/trr-mod/loader).
+A map and a minimap for **Tomb Raider I-III Remastered** that fill in as Lara explores. Levers, doors, items, traps, vehicles and the enemies in
+sight are marked, you can drop your own pins, and the map is kept with each saved game. Secrets stay hidden unless you ask for them. Requires
+[TRR Mod: Loader](https://github.com/trr-mod/loader).
 
 <p align="center"><img src="docs/game.gif" width="886" alt="Lara dives and swims in Antarctica while the minimap fills in, then the map is opened, with the new and with the classic graphics side by side"></p>
 
-Version 1.0.0. For the Steam build 25209630 of the game, on Windows.
+Version 1.0.0. For the Steam version of the game on Windows (build 25209630).
 
 **[Download](https://github.com/trr-mod/map/releases/latest)** · [Install](#install) · [Using the map](#using-the-map) · [Reading the map](#reading-the-map) · [Saved games](#the-map-and-your-saved-games)
 
 ## What it does
 
-- **Only what Lara has seen.** The floor appears as she sees it; walls, high floors and low ceilings stop her view.
-- **A minimap** in the corner you like, that turns with the camera.
-- **What matters is marked:** levers, doors, keyholes, items, blocks to push, vehicles, traps, walls to climb. What you can use now glows.
+- **Only what Lara has seen.** The floor appears as she sees it; walls, high floors and low ceilings block her view.
+- **A minimap** in the corner you choose, turning with the camera.
+- **What matters is marked:** levers, doors, keyholes, items, blocks to push, vehicles, traps, walls to climb. Anything you can use right now glows.
 - **Enemies and allies** that are in sight.
 - **Your own pins**, to remember a place.
-- **It goes with your saved games:** load one, and the map is as it was then.
+- **It follows your saved games:** load one, and the map is back to how it was at that point.
 - **Secrets stay secret** unless you ask for them.
 
 <p align="center"><img src="docs/jungle.png" width="800" alt="The map in the Jungle: levers, doors, a pushable block, water and a wall to climb"></p>
@@ -26,13 +28,13 @@ Version 1.0.0. For the Steam build 25209630 of the game, on Windows.
 
 ## Install
 
-You need [TR Mod Loader](https://github.com/trr-mod/loader) **1.0.0 or later** first. Then, with the game closed:
+You need [TRR Mod: Loader](https://github.com/trr-mod/loader) **1.0.0 or later** installed first. Then, with the game closed:
 
-1. Download the zip from [Releases](https://github.com/trr-mod/map/releases/latest) and extract it anywhere but in the game's folder.
-2. Copy what is in `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II, `dist\3` into `3` for III. `map.dll` ends up
-   in `mods`.
-3. Start the game, press F11, open **Loader and mods** and switch on `map.dll`.
-4. Start the game again.
+1. Download the zip from [Releases](https://github.com/trr-mod/map/releases/latest) and extract it anywhere outside the game's folder.
+2. Copy the contents of `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II and `dist\3` into `3` for III: you only
+   need the games you play. `map.dll` ends up in their `mods` folder.
+3. Start the game, press **F11**, open **Loader and mods** and switch on `map.dll`.
+4. Restart the game.
 
 ## Using the map
 
@@ -46,18 +48,18 @@ You need [TR Mod Loader](https://github.com/trr-mod/loader) **1.0.0 or later** f
 | Put a pin, or change its symbol | P or Enter | X |
 | Remove a pin | Delete or Backspace | Y |
 
-The level stands still while the map is open.
+The game is paused while the map is open.
 
-Keys, corner, size and area shown are in the page **Map** of the menu (F11), with a switch for each kind of sign. There is also how far Lara
-sees, *View range*: 6 blocks at first, up to 20.
+Keys, corner, size and the area shown are set on the **Map** page of the menu (F11), where each kind of sign also has its own switch.
+*View range* is how far Lara sees: 6 blocks by default, up to 20.
 
 <p align="center"><img src="docs/menu.png" width="430" alt="The map's page in the menu"></p>
 
 **Storeys.** The map opens on Lara's storey. If she has seen others, the one you are looking at is written under the title: +1 is the first
 above hers, -1 the first below. The minimap always shows hers.
 
-**Pins.** A pin goes in the middle of the map. Press again on it to change its symbol: **?** to come back, **!** to be careful, **✓** done,
-**×** nothing here. Each level holds up to 100. On the minimap those with ? and ! have an arrow at the edge when they are far.
+**Pins.** A pin is placed at the centre of the map. Press the same key again on a pin to change its symbol: **?** come back later, **!** be careful, **✓** done,
+**×** nothing here. Each level holds up to 100. On the minimap, pins with ? and ! have an arrow at the edge when they are too far to be shown.
 
 ## Reading the map
 
@@ -73,7 +75,7 @@ Light lines are walls, dark lines are changes of height. The higher a floor, the
 | Dark blue | water where she swims; arrows show where a current takes her |
 | Red | it kills her at once: lava, but also the rapids of Madubu Gorge |
 | Purple | spikes: they kill her if she falls on them |
-| Gold with an **S** | a secret still to be found (off at first) |
+| Gold with an **S** | a secret still to be found (off by default) |
 | Black | a hole |
 | Dark brown | the ceiling is too low |
 
@@ -90,7 +92,7 @@ Light lines are walls, dark lines are changes of height. The higher a floor, the
 | Light frame | a trapdoor: light when shut, green when open |
 | Steering wheel | a vehicle, where Lara left it (II and III) |
 | Square symbols | keys, pieces, weapons, medipacks, ammo and flares not picked up yet |
-| Star | a secret of Tomb Raider II, a dragon (off at first) |
+| Star | a secret of Tomb Raider II, a dragon (off by default) |
 
 <details>
 <summary><b>The finer points</b></summary>
@@ -113,16 +115,16 @@ Light lines are walls, dark lines are changes of height. The higher a floor, the
 
 ## The map and your saved games
 
-The map is kept with each saved game. When you load one, also after Lara's death, it goes back to how it was then, pins included. What you have
-seen since the last save is lost, like everything else. A new game, or a level started again, begins with an empty map and leaves the others alone.
+Each saved game has its own map. When you load one, also after Lara dies, the map goes back to how it was at that save, pins included: what you
+explored since then is lost, like everything else. A new game, or a level you restart, begins with an empty map and leaves the other maps alone.
 
-**Your saved games are only read, never changed.** The maps are files of the mod's own, in `mods\map`, one for each saved game. If a saved game is
-gone, its map is put aside and deleted after 90 days.
+**Your saved games are only read, never changed.** The maps are the mod's own files, in `mods\map`, one for each saved game. When a saved game is
+deleted, its map is set aside and removed after 90 days.
 
 ## Languages
 
-The mod speaks the 20 languages of the game and follows the one chosen there. The translations have not been reviewed by native speakers yet:
-corrections are welcome.
+The mod is available in the game's 20 languages and follows the one chosen in the game's options. The translations have not been reviewed by
+native speakers yet: corrections are welcome.
 
 ## For developers
 
