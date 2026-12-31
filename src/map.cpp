@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.1.0", "linerec, TRR Mod", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3, TRML_BUILD_STEAM | TRML_BUILD_GOG)
+TRML_MOD("map", "Map", "1.1.1", "linerec, TRR Mod", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3, TRML_BUILD_STEAM | TRML_BUILD_GOG)
 
 using trml::tr;
 
@@ -458,7 +458,7 @@ bool mod_init(trml::Mod& mod) {
     else
         beings_on = mod.toggle("beings", "Enemies", true, {.desc = "Those she or the camera has in sight, not behind walls and shut doors, in red."});
     pins_on = mod.toggle("pins", "Your pins", true,
-                         {.desc = "Signs of your own. On the open map P puts one in the middle (X on the controller); there again, it changes its symbol."});
+                         {.desc = "Your own marks. With the map open, P places one at the centre (X on the controller); pressed again on a pin, it changes its symbol."});
 
     mod.heading("Minimap");
     mini_on = mod.toggle("minimap", "Minimap", true);
@@ -468,9 +468,9 @@ bool mod_init(trml::Mod& mod) {
                         {"Top left", "Top right",
                          "Bottom left", "Bottom right"}, 2);
     mini_size = mod.slider("size", "Size", {10, 40, 1, 0, "%"}, 22,
-                           {.desc = "Of the height of the game's window."});
+                           {.desc = "As a percentage of the height of the game's window."});
     mini_blocks = mod.slider("blocks", "Area shown (blocks)", {6, 40, 2, 0, ""}, 14,
-                             {.desc = "How many blocks it is across: the fewer, the larger they are."});
+                             {.desc = "How many blocks it shows across: the fewer, the larger they look."});
     turns = mod.toggle("turns", "Turns with the camera", true,
                        {.desc = "Off: north is always up."});
 

@@ -6,7 +6,8 @@ sight are marked, you can drop your own pins, and the map is kept with each save
 
 <p align="center"><img src="docs/game.gif" width="886" alt="Lara dives and swims in Antarctica while the minimap fills in, then the map is opened, with the new and with the classic graphics side by side"></p>
 
-Version 1.1.0. For the Steam and GOG versions of the game on Windows (Steam build 25209630, GOG build 60089001912254513).
+Version 1.1.1. For the Steam and GOG versions of the game on Windows (Steam build 25209630, GOG build 60089001912254513). Other versions, such as the one from the
+Epic Games Store, are not supported yet.
 
 **[Download](https://github.com/trr-mod/map/releases/latest)** · [Install](#install) · [Using the map](#using-the-map) · [Reading the map](#reading-the-map) · [Saved games](#the-map-and-your-saved-games)
 
@@ -14,11 +15,13 @@ Version 1.1.0. For the Steam and GOG versions of the game on Windows (Steam buil
 
 - **Only what Lara has seen.** The floor appears as she sees it; walls, high floors and low ceilings block her view.
 - **A minimap** in the corner you choose, turning with the camera.
-- **What matters is marked:** levers, doors, keyholes, items, blocks to push, vehicles, traps, walls to climb. Anything you can use right now glows.
+- **Everything useful is marked:** levers, doors, keyholes, items, pushable blocks, vehicles, traps, climbable walls. Anything you can use right
+  now glows.
 - **Enemies and allies** that are in sight.
 - **Your own pins**, to remember a place.
-- **It follows your saved games:** load one, and the map is back to how it was at that point.
+- **A map for each saved game:** load one, and the map goes back to how it was at that point.
 - **Secrets stay secret** unless you ask for them.
+- **A switch for each kind of sign**, so the map shows only what you want.
 
 <p align="center"><img src="docs/jungle.png" width="800" alt="The map in the Jungle: levers, doors, a pushable block, water and a wall to climb"></p>
 
@@ -28,38 +31,49 @@ Version 1.1.0. For the Steam and GOG versions of the game on Windows (Steam buil
 
 ## Install
 
-You need [TRR Mod: Loader](https://github.com/trr-mod/loader) **1.1.0 or later** installed first. Then, with the game closed:
+You need [TRR Mod: Loader](https://github.com/trr-mod/loader) **1.1.0 or later** installed first. The steps are the same for Steam and GOG. With the game closed:
 
 1. Download the zip from [Releases](https://github.com/trr-mod/map/releases/latest) and extract it anywhere outside the game's folder.
-2. Copy the contents of `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II and `dist\3` into `3` for III: you only
-   need the games you play. `map.dll` ends up in their `mods` folder.
+2. Copy the contents of `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II and `dist\3` into `3` for III. You only
+   need to do this for the games you play. `map.dll` ends up in their `mods` folder.
 3. Start the game, press **F11**, open **Loader and mods** and switch on `map.dll`.
 4. Restart the game.
+
+| | |
+|---|---|
+| **Update** | With the game closed, copy the new `map.dll` over the old one in each `mods` folder. Your settings are kept. If you are coming from 1.0.0, update the loader to 1.1.0 first. |
+| **Switch it off** | Press F11, open **Loader and mods**, switch off `map.dll` and restart the game. |
+| **Uninstall** | With the game closed, delete `map.dll` from the `mods` folders. Your settings are in `mods\map.ini` and your maps in the folder `mods\map`: delete them too if you do not want to keep them. Your saved games are not changed. |
 
 ## Using the map
 
 | | Keyboard and mouse | Controller |
 |---|---|---|
-| Open and close | M (also Esc to close) | *Open the map* in the menu, or a button you choose there; B to close |
-| Move | drag, W A S D or arrows | left stick |
-| Zoom | wheel, + / - or E / Q | LT / RT |
+| Open and close | M (Esc also closes it) | *Open the map* in the menu, or a button you choose there; B closes it |
+| Move | drag with the mouse, W A S D or the arrow keys | left stick |
+| Zoom | mouse wheel, + / - or E / Q | LT / RT |
 | Go up or down a storey | Page Up / Page Down, or Shift + wheel | RB / LB |
 | Back to Lara | right click, Space or C | A |
-| Put a pin, or change its symbol | P or Enter | X |
+| Place a pin, or change its symbol | P or Enter | X |
 | Remove a pin | Delete or Backspace | Y |
 
-The game is paused while the map is open.
+The game is paused while the map is open. The minimap stays on screen while you play.
 
-Keys, corner, size and the area shown are set on the **Map** page of the menu (F11), where each kind of sign also has its own switch.
-*View range* is how far Lara sees: 6 blocks by default, up to 20.
+On the **Map** page of the menu (F11) you can change:
+
+- the key that opens the map, and a key that shows or hides the minimap;
+- *View range*, how far Lara sees: 6 blocks by default, from 1 to 20;
+- a switch for each kind of sign: markers, items, pushable blocks, walls to climb, dangers, secrets, vehicles, letters and arrows, enemies and
+  allies, your pins;
+- for the minimap: on or off, the corner, the size, the area shown, and whether it turns with the camera.
 
 <p align="center"><img src="docs/menu.png" width="430" alt="The map's page in the menu"></p>
 
-**Storeys.** The map opens on Lara's storey. If she has seen others, the one you are looking at is written under the title: +1 is the first
+**Storeys.** The map opens on the storey Lara is on. If she has seen others, the one you are looking at is written under the title: +1 is the first
 above hers, -1 the first below. The minimap always shows hers.
 
 **Pins.** A pin is placed at the centre of the map. Press the same key again on a pin to change its symbol: **?** come back later, **!** be careful, **✓** done,
-**×** nothing here. Each level holds up to 100. On the minimap, pins with ? and ! have an arrow at the edge when they are too far to be shown.
+**×** nothing here. Each level holds up to 100 pins. On the minimap, pins with ? and ! have an arrow at the edge when they are too far away to be shown.
 
 ## Reading the map
 
@@ -77,39 +91,39 @@ Light lines are walls, dark lines are changes of height. The higher a floor, the
 | Purple | spikes: they kill her if she falls on them |
 | Gold with an **S** | a secret still to be found (off by default) |
 | Black | a hole |
-| Dark brown | the ceiling is too low |
+| Dark brown | the ceiling is too low for her |
 
 <p align="center"><img src="docs/rapids.png" width="800" alt="Madubu Gorge: currents, deadly rapids and shallow water"></p>
 
 | Sign | |
 |---|---|
-| Red drop | an enemy in sight, pointing where it faces; an arrow at the edge of the minimap if it is beyond it |
+| Red drop | an enemy in sight, pointing the way it faces; on the minimap, an arrow at the edge if it is too far away to be shown |
 | Green drop with a light dot | an ally in sight |
 | **T** | a trap that stays in its place |
-| Square stone with four arrows | a block to push; the map follows it when Lara moves it |
-| Green rungs | a wall to climb (II and III) |
-| Green bars across a floor | a ceiling Lara can swing from (III) |
+| Square stone with four arrows | a pushable block; the map follows it when Lara moves it |
+| Green rungs | a wall she can climb (II and III) |
+| Green bars across a floor | a ceiling she can swing from (III) |
 | Light frame | a trapdoor: light when shut, green when open |
 | Steering wheel | a vehicle, where Lara left it (II and III) |
-| Square symbols | keys, pieces, weapons, medipacks, ammo and flares not picked up yet |
+| Square symbols | keys, puzzle pieces, weapons, medipacks, ammo and flares not picked up yet |
 | Star | a secret of Tomb Raider II, a dragon (off by default) |
 
 <details>
 <summary><b>The finer points</b></summary>
 
-- **Secrets** could be given away before you find them, so they are off until you switch on *Secrets*. Even then they show only once Lara has
-  seen the place.
+- **Secrets** could be given away before you find them, so they are off until you switch on *Secrets*. Even then they are shown only once Lara
+  has seen the place.
 - **Enemies and allies** are those that Lara or the camera has in sight, up to 20 blocks away: not behind a wall or a shut door, and not those
-  that have not woken up yet, such as statues that come to life. They stay for one second after they go out of sight.
+  that have not woken up yet, such as statues that come to life. They stay on the map for one second after they go out of sight.
 - **Allies** are the monks of II, until Lara hurts one. In III they are the soldiers of Crash Site, the prisoners and the guards with
-  flamethrowers, each until she hurts them (the guards are enemies in Meteorite Cavern and in New Game+). Winston is one in both. There are none
-  in I.
-- **Traps**: the T is on the floor below the trap and goes away when it is spent, or while something switches it off. Boulders, advancing walls
-  and other things that move do not have one. *Dangers* switches off these signs too, with the red and purple floors.
+  flamethrowers, each until she hurts them (the guards are enemies in Meteorite Cavern and in New Game+). Winston is an ally in both. There are
+  no allies in I.
+- **Traps**: the T is on the floor below the trap and goes away when the trap is spent, or while something switches it off. Boulders, advancing
+  walls and other things that move do not have one. *Dangers* switches off these signs too, together with the red and purple floors.
 - **One sign for each floor**: first the S, then the T, then the arrow. *Letters and arrows* hides them all and leaves the colours.
-- **Bridges** show when Lara is as high as they are or higher; from below you see what is under them.
+- **Bridges** are shown when Lara is as high as they are or higher; from below you see what is under them.
 - **Water in I** is always dark blue, because there Lara also swims in shallow water.
-- With the classic graphics the texts are in the game's original letters.
+- With the classic graphics the texts are in the game's original font.
 
 </details>
 
