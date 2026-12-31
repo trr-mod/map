@@ -37,8 +37,11 @@ using std::min;
 #include "../src/saves.h"
 #include "../src/text.h"
 #include "../sdk/trml.h"
+#include "build.h"
 #include "check.h"
 #include "levels.h"
+
+static uint32_t g_build = TRML_BUILD_STEAM;               // Steam's game or GOG's: that of the DLL build.ps1 has found
 
 static void check(bool ok, const char* what) {
     ++g_checks;
@@ -123,7 +126,7 @@ static void core_tests() {
 
     {   // Tomb Raider III: the hole between rooms 1 and 2 is only half a sector; the other half is a floor of its own
         const tomb::Game* const was = tomb::now;
-        tomb::now = &tomb::TR3;
+        tomb::now = &tomb::game(TRML_GAME_TR3, g_build);
         // [9] floor 11: halves along x + z = 1024, the second 2 clicks higher and solid, its corner 3 raised by 2; [11] ceiling 15
         g_fd[9] = 0x800B | 0x1E << 5;
         g_fd[10] = 2 << 12;
@@ -235,7 +238,7 @@ static void core_tests() {
 
     printf("5. Where she walks, slides, wades and swims\n");
     {
-        const bool first = tomb::now == &tomb::TR1, third = tomb::now == &tomb::TR3;
+        const bool first = tomb::now->bit == TRML_GAME_TR1, third = tomb::now->bit == TRML_GAME_TR3;
         trmap::Level T = L;
         trmap::clear_seen(T);
         const auto ground = [&](int room, int xi, int zi, int stands) {
@@ -507,16 +510,18 @@ static const TrmlHost kHost = {
         else snprintf(out, n, "%g", r.value);
         return 1;
     },
-    [](TrmlMod*, uint32_t rva, const uint8_t* expect, int32_t size, const void* fn, void** original) {
-        CHECK(rva == tomb::now->save_game && size == 5 && !memcmp(expect, tomb::SAVE_GAME_BYTES, 5));
+    nullptr,                                             // (the mod's hook is an ordinary function: hook_kept)
+    [](TrmlMod*, const char* en) { return said(en); },
+    [](TrmlMod*, const char*, const char*) { return 1; },
+    [] { return g_old ? 1 : 0; }, fake_write, fake_box,
+    [] { return g_build; },
+    [](TrmlMod*, uint32_t rva, const uint8_t* expect, int32_t size, const void* fn, void** original, int32_t result) {
+        CHECK(rva == tomb::now->save_game && size == 5 && !memcmp(expect, tomb::SAVE_GAME_BYTES, 5) && result == TRML_RESULT_INT);
         if (!g_hooks) return 0;
         g_save_hook = reinterpret_cast<int (*)(int)>(const_cast<void*>(fn));
         *original = reinterpret_cast<void*>(game_saves);
         return 1;
-    },
-    [](TrmlMod*, const char* en) { return said(en); },
-    [](TrmlMod*, const char*, const char*) { return 1; },
-    [] { return g_old ? 1 : 0; }, fake_write, fake_box};
+    }};
 
 static uint8_t g_lara[tomb::ITEM_STRIDE];
 static void stand(int room, int x, int y, int z, int yaw = 0) {
@@ -898,9 +903,9 @@ static void items_tests() {
 
     // Vehicles: 5 beside her, 6 where she has not been, 7 an enemy's snowmobile (II).
     const int16_t vehicle = first_of(trmap::kMarkVehicle);
-    check((vehicle < 0) == (tomb::now == &tomb::TR1) && (vehicle < 0) == !tomb::now->vehicle, "II and III have vehicles");
+    check((vehicle < 0) == (tomb::now->bit == TRML_GAME_TR1) && (vehicle < 0) == !tomb::now->vehicle, "II and III have vehicles");
     if (vehicle < 0) return;
-    const bool second = tomb::now == &tomb::TR2;
+    const bool second = tomb::now->bit == TRML_GAME_TR2;
     for (const int o : second ? std::vector<int>{13, 14} : std::vector<int>{14, 15, 16, 17, 19}) check(trmap::mark_kind(o, nullptr) == trmap::kMarkVehicle, "each vehicle is known");
     for (const int o : second ? std::vector<int>{12, 15, 51, 52} : std::vector<int>{13, 18, 20}) check(trmap::mark_kind(o, nullptr) == 0, "an enemy's, or a gun that stays where it is, is not");
     lay(5, vehicle, 0, 1, 1, 6);
@@ -943,10 +948,10 @@ static void items_tests() {
 
 // Floors that give a secret (I, III): (5, 4) of room 0, seen from (5, 3), number 3; one in the unused half of the flip map, number 1.
 static void secrets_tests() {
-    check((tomb::now->secrets == 0) == (tomb::now == &tomb::TR2), "in II secrets are things to pick up");
+    check((tomb::now->secrets == 0) == (tomb::now->bit == TRML_GAME_TR2), "in II secrets are things to pick up");
     check(g_rows.at("secrets").value == 0 && g_rows.at("dangers").value == 1, "the secrets are off until she who plays wants them, the dangers on");
     g_rows.at("secrets").value = 1;
-    check(g_rows.count("secrets") == 1 && (g_rows.count("vehicles") == 1) == (tomb::now != &tomb::TR1), "a switch for the secrets; one for the vehicles where there are any");
+    check(g_rows.count("secrets") == 1 && (g_rows.count("vehicles") == 1) == (tomb::now->bit != TRML_GAME_TR1), "a switch for the secrets; one for the vehicles where there are any");
     build_level();
     const uint16_t trigger[6] = {0x8004, 0, 0x8000 | 10 << 10 | 3, 0x8004, 0, 0x8000 | 10 << 10 | 1};
     memcpy(g_fd + 20, trigger, sizeof trigger);
@@ -1100,7 +1105,7 @@ static void dangers_tests() {
 // What is written on the floors: currents in room 1 (water; its floor in two boxes, blocks 6 to 8 of row 1 and block 8 of rows 2 to 5, with
 // the camera in the far corner of the second), traps in room 0.
 static void letters_tests() {
-    const bool first = tomb::now == &tomb::TR1, straight = !tomb::now->boxes;
+    const bool first = tomb::now->bit == TRML_GAME_TR1, straight = !tomb::now->boxes;
     check(g_rows.at("letters").value == 1 && g_rows.at("dangers").value == 1, "the letters and arrows are on from the start");
     g_rows.at("secrets").value = 1;
     build_level();
@@ -1363,7 +1368,7 @@ static void storeys_tests() {
 
 // Walls to climb and bars, in room 2 (dry), whose sector (2, 3) is open to room 1 above: north of it there is a wall, west of it a floor.
 static void climbs_tests() {
-    const bool first = tomb::now == &tomb::TR1, third = tomb::now == &tomb::TR3;
+    const bool first = tomb::now->bit == TRML_GAME_TR1, third = tomb::now->bit == TRML_GAME_TR3;
     check((g_rows.count("climbs") == 0) == first, "a switch for the walls to climb, but in I");
     build_level();
     for (const int r : {1, 3}) put<uint16_t>(g_rooms + r * tomb::ROOM_SIZE, tomb::ROOM_FLAGS, 0);
@@ -1559,7 +1564,7 @@ static void off_tests() {
     check(here(0x3E00, 0, 2) && !here(0, 0, 2), "off once and for all");
     level(tomb::kTrapFixed, kTrigger, false);
     check(here(0, 0, 0) && here(0x3E00, 0, 2), "only a trigger that switches it on");
-    if (tomb::now == &tomb::TR1) return;
+    if (tomb::now->bit == TRML_GAME_TR1) return;
     level(tomb::kTrapFan, kTrigger, false);
     check(here(0, 0, 0) && here(0x3E00, 0, 2) && !here(0x3F00, 0, 2), "a fan: a trigger that works only once stops it");
     level(tomb::kTrapAlways, kSwitch, false);
@@ -1705,7 +1710,7 @@ static void pins_tests() {
 
 // Enemies and allies. Items: 0 and 1 in room 0, 2 in room 1, 3 in room 2 under a hole of room 1, 4 the trapdoor over it.
 static void beings_tests() {
-    const bool first = tomb::now == &tomb::TR1, second = tomb::now == &tomb::TR2, third = tomb::now == &tomb::TR3;
+    const bool first = tomb::now->bit == TRML_GAME_TR1, second = tomb::now->bit == TRML_GAME_TR2, third = tomb::now->bit == TRML_GAME_TR3;
     check(g_rows.at("beings").value == 1 && !tomb::now->friends[0].count == first, "they are on from the start; the first game has no allies");
     constexpr int kFoe = 20;                            // (an animal in all three)
     const auto object = [](int o) { return g_base + tomb::now->objects + static_cast<size_t>(o) * tomb::OBJECT_STRIDE; };
@@ -2563,8 +2568,9 @@ static int currents_beside(const LevelFile& p, const trmap::Level& all, const ch
 // The bridges of a level: how high the mod says they are, and where the game's own functions put her feet when she stands there. How many.
 static int bridges_beside(const trmap::Level& all, const char* name) {
     // What its objects say the floor is: the three bridges, the drawbridge (OBJECT_INFO + 0x20).
-    static const uint32_t kFloors[3][4] = {{0x33F40, 0x33F80, 0x34020, 0}, {0x60EA0, 0x60EE0, 0x60F80, 0x60A90}, {0x94FD0, 0x95030, 0x950F0, 0}};
-    const uint32_t* const fn = kFloors[tomb::now == &tomb::TR1 ? 0 : tomb::now == &tomb::TR2 ? 1 : 2];
+    static const uint32_t kFloors[2][3][4] = {{{0x33F40, 0x33F80, 0x34020, 0}, {0x60EA0, 0x60EE0, 0x60F80, 0x60A90}, {0x94FD0, 0x95030, 0x950F0, 0}},
+                                              {{0x33D70, 0x33DB0, 0x33E50, 0}, {0x61560, 0x615A0, 0x61640, 0x61150}, {0x93630, 0x93690, 0x93750, 0}}};   // (Steam's, GOG's)
+    const uint32_t* const fn = kFloors[g_build == TRML_BUILD_GOG][tomb::now->bit == TRML_GAME_TR1 ? 0 : tomb::now->bit == TRML_GAME_TR2 ? 1 : 2];
     const auto known = [&](bool on) {
         for (int i = 0; i < 4; ++i)
             if (fn[i]) put<uint8_t*>(g_base, tomb::now->objects + static_cast<size_t>(i < 3 ? tomb::now->bridge + i : tomb::now->drawbridge) * tomb::OBJECT_STRIDE + 0x20, on ? g_base + fn[i] : nullptr);
@@ -2596,7 +2602,8 @@ static int bridges_beside(const trmap::Level& all, const char* name) {
 // What can be climbed in a level: what the mod says of the lowest floors, and what the game finds in the floor data when she is there (it keeps
 // where that begins).
 static void climbs_beside(const LevelFile& p, const trmap::Level& all, const char* name, int* walls, int* bars) {
-    const uint32_t found = tomb::now == &tomb::TR2 ? 0x434EC0 : tomb::now == &tomb::TR3 ? 0x496C10 : 0;
+    const bool gog = g_build == TRML_BUILD_GOG;
+    const uint32_t found = tomb::now->bit == TRML_GAME_TR2 ? (gog ? 0x433F80 : 0x434EC0) : tomb::now->bit == TRML_GAME_TR3 ? (gog ? 0x493CD0 : 0x496C10) : 0;
     const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
     int asked = 0, other = 0, shown = 0, hung = 0;
     for (size_t r = 0; r < all.rooms.size(); ++r) {
@@ -2632,11 +2639,13 @@ static void climbs_beside(const LevelFile& p, const trmap::Level& all, const cha
 
 // The blocks of a level, once the game itself has put the floor on top of them: each is found, also where it is as high as the room.
 static int blocks_beside(LevelFile& p, trmap::Level all, const char* name) {
-    static const uint32_t kRaise[3] = {0x31C00, 0x5EB90, 0x925C0}, kBoxes = 0x4C0D20;     // (the latter: III's)
-    const int game = tomb::now == &tomb::TR1 ? 0 : tomb::now == &tomb::TR2 ? 1 : 2;
-    put(g_base, tomb::now->boxes ? tomb::now->boxes : kBoxes, p.boxes.data());
+    const bool gog = g_build == TRML_BUILD_GOG;
+    static const uint32_t kRaise[2][3] = {{0x31C00, 0x5EB90, 0x925C0}, {0x31A10, 0x5F230, 0x90C10}};   // (Steam's, GOG's)
+    const uint32_t boxes = gog ? 0x4BDDE0 : 0x4C0D20;                                                   // (III's)
+    const int game = tomb::now->bit == TRML_GAME_TR1 ? 0 : tomb::now->bit == TRML_GAME_TR2 ? 1 : 2;
+    put(g_base, tomb::now->boxes ? tomb::now->boxes : boxes, p.boxes.data());
     const std::vector<uint8_t*> blocks = blocks_of(p);
-    for (uint8_t* it : blocks) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[game])(it, -1024);
+    for (uint8_t* it : blocks) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[gog][game])(it, -1024);
     CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &all));
     for (trmap::Mark& m : all.marks) m.found = false;
     trmap::find_marks(all, 0);
@@ -2652,7 +2661,7 @@ static int blocks_beside(LevelFile& p, trmap::Level all, const char* name) {
         trmap::Level Q = all;
         const auto move = [&](int by) {
             for (uint8_t* it : blocks)
-                if (it != p.items.data() + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[game])(it, by);
+                if (it != p.items.data() + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[gog][game])(it, by);
         };
         move(1024);
         CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &Q));
@@ -2815,7 +2824,7 @@ static void floors(const char* dll, int count, char** files) {
         all_blocks += blocks_beside(p, all, strrchr(files[i], '\\') + 1);
     }
     printf("%d walls to climb, %d floors under bars, %d blocks in all\n", all_walls, all_bars, all_blocks);
-    CHECK((all_walls > 100) == (tomb::now != &tomb::TR1) && (all_bars > 100) == (tomb::now == &tomb::TR3) && all_blocks > 30);
+    CHECK((all_walls > 100) == (tomb::now->bit != TRML_GAME_TR1) && (all_bars > 100) == (tomb::now->bit == TRML_GAME_TR3) && all_blocks > 30);
     CHECK((all_vehicles > 0) == (tomb::now->vehicle != 0));
     printf("%d floors with a current, %d with a trap in all\n", all_flows, all_traps);
     CHECK(all_flows > 100 && all_traps > 50 && all_decks > 20);
@@ -2825,7 +2834,7 @@ static void floors(const char* dll, int count, char** files) {
 
 // The levels' names in every language of the game (its folder TEXT, or a copy), and the help line inside a small window.
 static void texts(const std::wstring& folder) {
-    const bool first = tomb::now == &tomb::TR1, second = tomb::now == &tomb::TR2;
+    const bool first = tomb::now->bit == TRML_GAME_TR1, second = tomb::now->bit == TRML_GAME_TR2;
     const int levels = first ? 20 : second ? 24 : 27;
     for (const char* l : kLanguages) {
         for (int n = 0; n < levels; ++n) {
@@ -2850,7 +2859,8 @@ static void texts(const std::wstring& folder) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    tomb::now = &tomb::game(1u << (atoi(argv[1]) - 1));
+    g_build = build_of(atoi(argv[1]));
+    tomb::now = &tomb::game(1u << (atoi(argv[1]) - 1), g_build);
     if (argc > 4 && !strcmp(argv[2], "floors")) {
         floors(argv[3], argc - 4, argv + 4);
         const int code = finish();

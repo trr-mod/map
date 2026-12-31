@@ -1,8 +1,11 @@
 // What the mod knows of each game: addresses in its DLL (offsets from where it is loaded), object numbers, level names. The
 // structures behind them are the same in the three games. For Steam build 25209630: tomb1.dll with SHA-256 979990f9...1687,
-// tomb2.dll with c91e8fe7...3d1a, tomb3.dll with 067a1861...2e30; the loader starts no mod with any other build.
+// tomb2.dll with c91e8fe7...3d1a, tomb3.dll with 067a1861...2e30; and for GOG build 60089001912254513: 5bb06d27...2d3b,
+// 961b9e39...ee46, 76f41250...b964. The loader starts no mod with any other build.
 // TR1's come from Tomb Raider Remastered Remastered (src/game_tr1.h; linerec, MIT), found there by reverse engineering; those
 // of TR2 and TR3 were found by comparing the three DLLs, which are built from much the same code.
+// GOG's game is the same code built into other files: the structures are the same, the addresses are not. Its own were found by
+// comparing its DLLs with Steam's, function by function, and checked against the names in the PDB files it comes with.
 #pragma once
 #include <cstdint>
 
@@ -210,7 +213,39 @@ inline constexpr Game TR3 = {
      "LVL_ANTARC", "LVL_MINES", "LVL_CITY", "LVL_CHAMBER", "LVL_STPAUL", "LVL_SCOTLAND", "LVL_WILLSDEN", "LVL_CHUNNEL",
      "LVL_UNDERSEA", "LVL_ZOO", "LVL_SLINC"}};
 
+// GOG's: all but the addresses is as in Steam's.
+inline constexpr Game TR1_GOG = [] {
+    Game g = TR1;
+    g.lara_item = 0x33DB50; g.level_number = 0x104AB8; g.level_timer = 0x4F3C90; g.room_count = 0x41FCF0; g.rooms = 0x41FE28; g.floor_data = 0x41FB20;
+    g.flip_status = 0x41FE24; g.items = 0x41FE38; g.anims = 0x41FE40; g.objects = 0x41FE60; g.camera_pos = 0x41FD00; g.camera_target = 0x41FD10;
+    g.inv_request = 0x1FD90; g.get_floor = 0x99F0; g.get_height = 0x9E00; g.save_game = 0x1AA60; g.save_data = 0x4F3680; g.host = 0x41FE30;
+    g.secrets = 0x4F3CA4; g.cameras = 0x41FD68; g.boxes = 0x41FE00; g.overlaps = 0x41FE08; g.fly_zones = 0x41FE10; g.box_count = 0x41FE20;
+    g.sight = 0x597F0; g.calculate_target = 0x2D60;
+    return g;
+}();
+inline constexpr Game TR2_GOG = [] {
+    Game g = TR2;
+    g.lara_item = 0x37BC70; g.level_number = 0x15E2C8; g.level_timer = 0x531DEC; g.room_count = 0x433DF0; g.rooms = 0x45DFA0; g.floor_data = 0x433C18;
+    g.flip_status = 0x433EDC; g.items = 0x5317C0; g.anims = 0x45DFA8; g.objects = 0x45DFC0; g.camera_pos = 0x433EE0; g.camera_target = 0x433EF0;
+    g.inv_request = 0x3AFA0; g.get_floor = 0xD8F0; g.get_height = 0xDD00; g.save_game = 0x26650; g.save_data = 0x5317E0; g.host = 0x433F70;
+    g.vehicle = 0x37BAE8; g.cameras = 0x433F48; g.boxes = 0x433EA0; g.overlaps = 0x433EB0; g.fly_zones = 0x433EC0; g.box_count = 0x433ED8;
+    g.sight = 0x8B0F0; g.angry = 0x15E2C4; g.calculate_target = 0x47E0;
+    return g;
+}();
+inline constexpr Game TR3_GOG = [] {
+    Game g = TR3;
+    g.lara_item = 0x3D3B90; g.level_number = 0x1B58EC; g.level_timer = 0x591EE8; g.room_count = 0x492EF0; g.rooms = 0x493DC0; g.floor_data = 0x492D18;
+    g.flip_status = 0x492F78; g.items = 0x4BDDE8; g.anims = 0x4BDDF0; g.objects = 0x4BDE00; g.camera_pos = 0x493D40; g.camera_target = 0x493D50;
+    g.inv_request = 0x4FA60; g.get_floor = 0x228A0; g.get_height = 0x22D80; g.save_game = 0x3E3B0; g.save_data = 0x591640; g.host = 0x493D18;
+    g.vehicle = 0x3D3A08; g.secrets = 0x591EFC; g.cameras = 0x493DA8; g.sight = 0xD3070; g.plus = 0x591F14;
+    return g;
+}();
+
 inline const Game* now = &TR1;     // the one that runs: set once, as the mod starts
-constexpr const Game& game(uint32_t bit) { return bit == TRML_GAME_TR3 ? TR3 : bit == TRML_GAME_TR2 ? TR2 : TR1; }
+// trml::game() and trml::build() say which one that is.
+constexpr const Game& game(uint32_t bit, uint32_t build) {
+    const bool gog = build == TRML_BUILD_GOG;
+    return bit == TRML_GAME_TR3 ? (gog ? TR3_GOG : TR3) : bit == TRML_GAME_TR2 ? (gog ? TR2_GOG : TR2) : (gog ? TR1_GOG : TR1);
+}
 
 }  // namespace tomb

@@ -30,13 +30,13 @@ if (-not $Test) { exit 0 }
 $scratch = "$PSScriptRoot\build\run-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory $scratch | Out-Null
 function Skip($what) { Write-Host "SKIPPED: $what" -ForegroundColor Yellow }
-$supported = @{ 1 = '979990F9'; 2 = 'C91E8FE7'; 3 = '067A1861' }   # how the SHA-256 of each game's supported build starts
+$supported = @{ 1 = '979990F9', '5BB06D27'; 2 = 'C91E8FE7', '961B9E39'; 3 = '067A1861', '76F41250' }   # how the SHA-256 of each game's supported build starts
 $levels = @{ 1 = @(@('LEVEL1.PHD', '1'), @('LEVEL4.PHD', '5'), @('LEVEL10B.PHD', '14')); 2 = @(@('WALL.TR2', '1'), @('MONASTRY.TR2', '12'), @('VENICE.TR2', '3'), @('OPERA.TR2', '4'), @('FLOATING.TR2', '16')); 3 = @(@('JUNGLE.TR2', '1'), @('ROOFS.TR2', '9'), @('QUADCHAS.TR2', '3'), @('RAPIDS.TR2', '7')) }
 $runs = @()
 foreach ($n in 1, 2, 3) {
     # (with a loader installed the game's own file is tombN_orig.dll)
     $dll = @("$Game\$n\tomb${n}_orig.dll", "$Game\$n\tomb$n.dll") | Where-Object { Test-Path $_ } |
-        Where-Object { (Get-FileHash $_ -Algorithm SHA256).Hash.StartsWith($supported[$n]) } | Select-Object -First 1
+        Where-Object { $sum = (Get-FileHash $_ -Algorithm SHA256).Hash; $supported[$n] | Where-Object { $sum.StartsWith($_) } } | Select-Object -First 1
     if ($dll) { Copy-Item $dll "$scratch\original$n.dll" }
     # The test runs from a folder like the game's: it looks for the levels' names in TEXT, one folder up.
     New-Item -ItemType Directory "$scratch\game$n\mods" | Out-Null

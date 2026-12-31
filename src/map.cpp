@@ -15,7 +15,7 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-TRML_MOD("map", "Map", "1.0.0", "linerec, TRR Mod", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3)
+TRML_MOD("map", "Map", "1.1.0", "linerec, TRR Mod", TRML_GAME_TR1 | TRML_GAME_TR2 | TRML_GAME_TR3, TRML_BUILD_STEAM | TRML_BUILD_GOG)
 
 using trml::tr;
 
@@ -415,7 +415,7 @@ std::wstring dll_folder() {              // mods
 }  // namespace
 
 bool mod_init(trml::Mod& mod) {
-    tomb::now = &tomb::game(trml::game());
+    tomb::now = &tomb::game(trml::game(), trml::build());
     mod.page("Map", "The places Lara has seen");
     const std::wstring mods = dll_folder();
     level::init(mods + L"\\map");

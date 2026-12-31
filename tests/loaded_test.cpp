@@ -8,6 +8,7 @@
 #include <string>
 
 #include "../src/games.h"
+#include "build.h"
 #include "check.h"
 
 static void* replace(void* fn, void* with) {
@@ -40,7 +41,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(reached);
 
     // The game's own function, through the mod's: it hands the exe what games.h says, and nothing of that is changed after it.
-    const tomb::Game& g = tomb::game(1u << (_wtoi(argv[1]) - 1));
+    const tomb::Game& g = tomb::game(1u << (_wtoi(argv[1]) - 1), build_of(_wtoi(argv[1])));
     auto* const base = reinterpret_cast<uint8_t*>(game);
     static uint8_t *data, seen[0x6800];
     static int slot = -1, times = 0;
