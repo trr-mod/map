@@ -202,9 +202,9 @@ commits since the last version. A push that does not change the version publishe
 
 ## Credits
 
-This project was inspired by [Tomb Raider Remastered Remastered](https://github.com/linerec/tr1-remastered-remastered) by
-[linerec](https://github.com/linerec): the map and the minimap, which here became a mod of their own, and the addresses of Tomb Raider I come
-from there. Thank you for publishing it as open source!
+This mod is built on the map and the minimap of [Tomb Raider Remastered Remastered](https://github.com/linerec/tr1-remastered-remastered) by
+[linerec](https://github.com/linerec), which were written for Tomb Raider I. Here that base is extended, to Tomb Raider II and III as well, and
+made into a stand-alone mod. The addresses of Tomb Raider I come from that project too. Thank you for publishing it as open source!
 
 ## Licence
 
