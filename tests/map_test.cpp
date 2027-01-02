@@ -41,7 +41,9 @@ using std::min;
 #include "check.h"
 #include "levels.h"
 
-static uint32_t g_build = TRML_BUILD_STEAM;               // Steam's game or GOG's: that of the DLL build.ps1 has found
+static uint32_t g_build = TRML_BUILD_STEAM;               // Steam's game, GOG's or the Gold Edition's: that of the DLL build.ps1 has found
+// Its row in a table of the tests' own addresses: Steam's, GOG's, the Gold Edition's.
+static int build_row() { return g_build == TRML_BUILD_GOG ? 1 : g_build == TRML_BUILD_GOLD ? 2 : 0; }
 
 static void check(bool ok, const char* what) {
     ++g_checks;
@@ -2568,9 +2570,10 @@ static int currents_beside(const LevelFile& p, const trmap::Level& all, const ch
 // The bridges of a level: how high the mod says they are, and where the game's own functions put her feet when she stands there. How many.
 static int bridges_beside(const trmap::Level& all, const char* name) {
     // What its objects say the floor is: the three bridges, the drawbridge (OBJECT_INFO + 0x20).
-    static const uint32_t kFloors[2][3][4] = {{{0x33F40, 0x33F80, 0x34020, 0}, {0x60EA0, 0x60EE0, 0x60F80, 0x60A90}, {0x94FD0, 0x95030, 0x950F0, 0}},
-                                              {{0x33D70, 0x33DB0, 0x33E50, 0}, {0x61560, 0x615A0, 0x61640, 0x61150}, {0x93630, 0x93690, 0x93750, 0}}};   // (Steam's, GOG's)
-    const uint32_t* const fn = kFloors[g_build == TRML_BUILD_GOG][tomb::now->bit == TRML_GAME_TR1 ? 0 : tomb::now->bit == TRML_GAME_TR2 ? 1 : 2];
+    static const uint32_t kFloors[3][3][4] = {{{0x33F40, 0x33F80, 0x34020, 0}, {0x60EA0, 0x60EE0, 0x60F80, 0x60A90}, {0x94FD0, 0x95030, 0x950F0, 0}},
+                                              {{0x33D70, 0x33DB0, 0x33E50, 0}, {0x61560, 0x615A0, 0x61640, 0x61150}, {0x93630, 0x93690, 0x93750, 0}},
+                                              {{0x33F40, 0x33F80, 0x34020, 0}, {0x61120, 0x61160, 0x61200, 0x60D10}, {0x94950, 0x949B0, 0x94A70, 0}}};   // (Steam's, GOG's, the Gold Edition's)
+    const uint32_t* const fn = kFloors[build_row()][tomb::now->bit == TRML_GAME_TR1 ? 0 : tomb::now->bit == TRML_GAME_TR2 ? 1 : 2];
     const auto known = [&](bool on) {
         for (int i = 0; i < 4; ++i)
             if (fn[i]) put<uint8_t*>(g_base, tomb::now->objects + static_cast<size_t>(i < 3 ? tomb::now->bridge + i : tomb::now->drawbridge) * tomb::OBJECT_STRIDE + 0x20, on ? g_base + fn[i] : nullptr);
@@ -2602,8 +2605,8 @@ static int bridges_beside(const trmap::Level& all, const char* name) {
 // What can be climbed in a level: what the mod says of the lowest floors, and what the game finds in the floor data when she is there (it keeps
 // where that begins).
 static void climbs_beside(const LevelFile& p, const trmap::Level& all, const char* name, int* walls, int* bars) {
-    const bool gog = g_build == TRML_BUILD_GOG;
-    const uint32_t found = tomb::now->bit == TRML_GAME_TR2 ? (gog ? 0x433F80 : 0x434EC0) : tomb::now->bit == TRML_GAME_TR3 ? (gog ? 0x493CD0 : 0x496C10) : 0;
+    static const uint32_t kFound[3][3] = {{0, 0x434EC0, 0x496C10}, {0, 0x433F80, 0x493CD0}, {0, 0x433140, 0x494E70}};   // (Steam's, GOG's, the Gold Edition's)
+    const uint32_t found = kFound[build_row()][tomb::now->bit == TRML_GAME_TR1 ? 0 : tomb::now->bit == TRML_GAME_TR2 ? 1 : 2];
     const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
     int asked = 0, other = 0, shown = 0, hung = 0;
     for (size_t r = 0; r < all.rooms.size(); ++r) {
@@ -2639,13 +2642,25 @@ static void climbs_beside(const LevelFile& p, const trmap::Level& all, const cha
 
 // The blocks of a level, once the game itself has put the floor on top of them: each is found, also where it is as high as the room.
 static int blocks_beside(LevelFile& p, trmap::Level all, const char* name) {
-    const bool gog = g_build == TRML_BUILD_GOG;
-    static const uint32_t kRaise[2][3] = {{0x31C00, 0x5EB90, 0x925C0}, {0x31A10, 0x5F230, 0x90C10}};   // (Steam's, GOG's)
-    const uint32_t boxes = gog ? 0x4BDDE0 : 0x4C0D20;                                                   // (III's)
+    static const uint32_t kRaise[3][3] = {{0x31C00, 0x5EB90, 0x925C0}, {0x31A10, 0x5F230, 0x90C10}, {0x31C00, 0x5EEE0, 0x91FE0}};   // (Steam's, GOG's, the Gold Edition's)
+    static const uint32_t kBoxes[3] = {0x4C0D20, 0x4BDDE0, 0x4BEF80};                                                               // (III's)
     const int game = tomb::now->bit == TRML_GAME_TR1 ? 0 : tomb::now->bit == TRML_GAME_TR2 ? 1 : 2;
-    put(g_base, tomb::now->boxes ? tomb::now->boxes : boxes, p.boxes.data());
-    const std::vector<uint8_t*> blocks = blocks_of(p);
-    for (uint8_t* it : blocks) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[gog][game])(it, -1024);
+    const uint32_t raise = kRaise[build_row()][game];
+    put(g_base, tomb::now->boxes ? tomb::now->boxes : kBoxes[build_row()], p.boxes.data());
+    // As the game when a level begins (InitialiseMovingBlock), which leaves alone a block that is a block and a half or more from the floor of
+    // its place: one that is up in the air, and in the Gold Edition's levels one that stands in a wall, where the sector has no box.
+    const auto get_floor = reinterpret_cast<const uint8_t* (*)(int, int, int, int16_t*)>(g_base + tomb::now->get_floor);
+    const auto get_height = reinterpret_cast<int (*)(const uint8_t*, int, int, int)>(g_base + tomb::now->get_height);
+    std::vector<uint8_t*> blocks = blocks_of(p);
+    std::erase_if(blocks, [&](const uint8_t* it) {
+        int32_t at[3];
+        int16_t room;
+        memcpy(at, it + tomb::ITEM_POS_X, sizeof at);
+        memcpy(&room, it + tomb::ITEM_ROOM, 2);
+        const uint8_t* s = get_floor(at[0], at[1], at[2], &room);
+        return std::abs(at[1] - get_height(s, at[0], at[1], at[2])) >= 0x600;
+    });
+    for (uint8_t* it : blocks) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + raise)(it, -1024);
     CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &all));
     for (trmap::Mark& m : all.marks) m.found = false;
     trmap::find_marks(all, 0);
@@ -2661,7 +2676,7 @@ static int blocks_beside(LevelFile& p, trmap::Level all, const char* name) {
         trmap::Level Q = all;
         const auto move = [&](int by) {
             for (uint8_t* it : blocks)
-                if (it != p.items.data() + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + kRaise[gog][game])(it, by);
+                if (it != p.items.data() + static_cast<size_t>(m.item) * tomb::ITEM_STRIDE) reinterpret_cast<void (*)(uint8_t*, int)>(g_base + raise)(it, by);
         };
         move(1024);
         CHECK(trmap::read_rooms(p.rooms.data(), p.room_count, p.floor_data.data(), &Q));

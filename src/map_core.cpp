@@ -154,7 +154,7 @@ bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out)
             for (Side& c : shape.ceil) c.lip = static_cast<int16_t>(R.ceil[k] * kClick);
             bool more = true, shaped = false;
             const auto next = [&] { more = !(p[0] & 0x8000); p += 2; };
-            if (floor_kind(p[0] & 0x1F)) {
+            const auto floor_entry = [&] {
                 if ((p[0] & 0x1F) == 2) {
                     R.tilt_x[k] = static_cast<int8_t>(p[1] & 0xFF);
                     R.tilt_z[k] = static_cast<int8_t>(p[1] >> 8);
@@ -162,11 +162,16 @@ bool read_rooms(const uint8_t* rooms, int count, const uint16_t* fd, Level* out)
                 if (R.floor[k] != kWall) read_floor(p[0], p[1], R.floor[k], &shape);
                 shaped = true;
                 next();
-            }
+            };
+            const bool first = floor_kind(p[0] & 0x1F);
+            if (first) floor_entry();
             if (more && ceil_kind(p[0] & 0x1F)) {
                 if (R.ceil[k] != kWall) read_ceil(p[0], p[1], R.ceil[k], &shape);
                 shaped = true;
                 next();
+                // The other way round, as some sectors of the Gold Edition's levels have them: GetHeight finds the floor wherever it is, but
+                // GetFloor looks for no opening behind it.
+                if (more && !first && floor_kind(p[0] & 0x1F)) floor_entry(), more = false;
             }
             if (more && (p[0] & 0x1F) == 1 && p[1] != 0xFF && p[1] < count) R.door[k] = static_cast<int16_t>(p[1]);
             if (shaped && tomb::now->triangles) {

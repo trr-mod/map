@@ -42,7 +42,9 @@ enum { TRML_GAME_TR1 = 1, TRML_GAME_TR2 = 2, TRML_GAME_TR3 = 4 };
 // Since TRML_API 8: where the game is from. Steam's and GOG's are built from the same source, but they are not the same files: what is at
 // an address in the DLL of one is at another address in the other's. What the structures look like is the same in both. A mod that goes
 // by addresses has them for each build it is made for, and asks TrmlHost.build which one runs.
-enum { TRML_BUILD_STEAM = 1, TRML_BUILD_GOG = 2 };
+// GOLD (loader 1.2.0) is the Gold Edition, a mod that brings DLLs of its own: Steam's, not all of the same build, with its code added
+// and jumps to it written over the game's. A function that a mod hooks may begin with such a jump there (TrmlHost.hook).
+enum { TRML_BUILD_STEAM = 1, TRML_BUILD_GOG = 2, TRML_BUILD_GOLD = 4 };
 // Since TRML_API 8, for TrmlHost.hook_kept: what the hooked function gives back. Nothing; a whole number or a pointer; a float or a double.
 enum { TRML_RESULT_NONE = 0, TRML_RESULT_INT = 1, TRML_RESULT_FLOAT = 2 };
 
@@ -180,6 +182,8 @@ typedef struct TrmlHost {
     // game ends, also when the mod is off or has failed: fn then has to call *original.
     // since TRML_API 8 the very first instruction may read through rip, if it is a mov or a lea of a 64-bit register
     // (7 bytes: 48 or 4C, 8B or 8D, the register, the distance): *original reads the same place.
+    // With TRML_BUILD_GOLD the function may begin with the jump that the Gold Edition has written there (E9, the distance; expect
+    // names all five bytes): fn runs before what that jump goes to, and *original goes there.
     int (*hook)(TrmlMod*, uint32_t rva, const uint8_t* expect, int32_t size, const void* fn, void** original);
     // since TRML_API 4
     // An English text of the mod in the language now, for what a view draws; any thread. It is valid as long as `english` is.

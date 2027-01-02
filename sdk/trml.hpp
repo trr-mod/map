@@ -1,7 +1,7 @@
 // The mod side of trml.h for C++20. One source file of the mod includes it:
 //
 //     #include "trml.hpp"
-//     TRML_MOD("hello", "Hello", "1.0", "me", TRML_GAME_TR1, TRML_BUILD_STEAM | TRML_BUILD_GOG)
+//     TRML_MOD("hello", "Hello", "1.0", "me", TRML_GAME_TR1, TRML_BUILD_STEAM | TRML_BUILD_GOG | TRML_BUILD_GOLD)
 //     static trml::Value on;
 //     bool mod_init(trml::Mod& mod) {
 //         mod.page("Hello", "Says hello");
@@ -66,7 +66,7 @@ inline bool classic() { return detail::host->classic() != 0; }    // with its ol
 inline const TrmlTheme& theme() { return *trml_theme(game()); }     // the menu's colours in it, and those it has with the old graphics
 inline const TrmlTheme& classic_theme() { return *trml_classic_theme(game()); }
 inline uint8_t* game_base() { return detail::host->game_base(); }
-inline uint32_t build() { return detail::host->build(); }        // Steam's or GOG's: TRML_BUILD_STEAM... Their addresses are not the same
+inline uint32_t build() { return detail::host->build(); }        // Steam's, GOG's or the Gold Edition's: TRML_BUILD_STEAM... Their addresses are not the same
 
 // The language now ("en", "it"...), and an English text of the mod in it, from its lang\*.txt (see trml.h). Only for what a
 // view draws, and for texts put together from pieces: the texts of the rows are given in English, the loader does the rest.
@@ -245,7 +245,8 @@ private:
 
 bool mod_init(trml::Mod& mod);   // the mod's own: describe the page, start; false = it cannot run
 
-// BUILDS: those of the game the mod is made for, TRML_BUILD_STEAM | TRML_BUILD_GOG: on another one the loader does not start it.
+// BUILDS: those of the game the mod is made for, TRML_BUILD_STEAM | TRML_BUILD_GOG | TRML_BUILD_GOLD: on another one the loader does not
+// start it.
 #define TRML_MOD(ID, NAME, VERSION, AUTHOR, GAMES, BUILDS)                                            \
     extern "C" __declspec(dllexport) const TrmlModInfo* trml_mod_info(void) {                         \
         static const TrmlModInfo i = {sizeof(TrmlModInfo), TRML_API, ID, NAME, VERSION, AUTHOR, GAMES, BUILDS}; \

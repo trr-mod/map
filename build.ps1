@@ -30,7 +30,7 @@ if (-not $Test) { exit 0 }
 $scratch = "$PSScriptRoot\build\run-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory $scratch | Out-Null
 function Skip($what) { Write-Host "SKIPPED: $what" -ForegroundColor Yellow }
-$supported = @{ 1 = '979990F9', '5BB06D27'; 2 = 'C91E8FE7', '961B9E39'; 3 = '067A1861', '76F41250' }   # how the SHA-256 of each game's supported build starts
+$supported = @{ 1 = '979990F9', '5BB06D27', '409A9010'; 2 = 'C91E8FE7', '961B9E39', '81257977'; 3 = '067A1861', '76F41250', '26590BE8' }   # how the SHA-256 of each game's supported builds starts: Steam's, GOG's, the Gold Edition's
 $levels = @{ 1 = @(@('LEVEL1.PHD', '1'), @('LEVEL4.PHD', '5'), @('LEVEL10B.PHD', '14')); 2 = @(@('WALL.TR2', '1'), @('MONASTRY.TR2', '12'), @('VENICE.TR2', '3'), @('OPERA.TR2', '4'), @('FLOATING.TR2', '16')); 3 = @(@('JUNGLE.TR2', '1'), @('ROOFS.TR2', '9'), @('QUADCHAS.TR2', '3'), @('RAPIDS.TR2', '7')) }
 $runs = @()
 foreach ($n in 1, 2, 3) {

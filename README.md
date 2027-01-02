@@ -6,8 +6,8 @@ sight are marked, you can drop your own pins, and the map is kept with each save
 
 <p align="center"><img src="docs/game.gif" width="886" alt="Lara dives and swims in Antarctica while the minimap fills in, then the map is opened, with the new and with the classic graphics side by side"></p>
 
-Version 1.1.1. For the Steam and GOG versions of the game on Windows (Steam build 25209630, GOG build 60089001912254513). Other versions, such as the one from the
-Epic Games Store, are not supported yet.
+Version 1.2.0. For the Steam and GOG versions of the game on Windows (Steam build 25209630, GOG build 60089001912254513), and for
+the Gold Edition 1.5.3 installed over either. Other versions, such as the one from the Epic Games Store, are not supported yet.
 
 **[Download](https://github.com/trr-mod/map/releases/latest)** · [Install](#install) · [Using the map](#using-the-map) · [Reading the map](#reading-the-map) · [Saved games](#the-map-and-your-saved-games)
 
@@ -31,7 +31,7 @@ Epic Games Store, are not supported yet.
 
 ## Install
 
-You need [TRR Mod: Loader](https://github.com/trr-mod/loader) **1.1.0 or later** installed first. The steps are the same for Steam and GOG. With the game closed:
+You need [TRR Mod: Loader](https://github.com/trr-mod/loader) **1.1.0 or later** installed first (**1.2.0 or later** with the Gold Edition). The steps are the same for Steam, GOG and the Gold Edition. With the game closed:
 
 1. Download the zip from [Releases](https://github.com/trr-mod/map/releases/latest) and extract it anywhere outside the game's folder.
 2. Copy the contents of `dist\1` into the game's folder `1` for Tomb Raider I, `dist\2` into `2` for II and `dist\3` into `3` for III. You only
